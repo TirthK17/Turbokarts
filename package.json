@@ -1,0 +1,32 @@
+{
+  "name": "turbo-karts-arena",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Turbo Karts Arena — 3D 20-player multiplayer arcade kart combat browser game",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n SERVER,CLIENT -c yellow,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:client": "npm --workspace=@tka/client run dev",
+    "dev:server": "npm --workspace=@tka/server run dev",
+    "build": "npm --workspace=@tka/shared run build && npm --workspace=@tka/simulation run build && npm --workspace=@tka/client run build && npm --workspace=@tka/server run build",
+    "start": "npm --workspace=@tka/server run start",
+    "typecheck": "npm --workspace=@tka/shared run typecheck && npm --workspace=@tka/simulation run typecheck && npm --workspace=@tka/client run typecheck && npm --workspace=@tka/server run typecheck",
+    "test": "node --test tests/physics.test.cjs && vitest run",
+    "test:unit": "node --test tests/physics.test.cjs && vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "tsx scripts/run-e2e.ts",
+    "test:multiplayer": "tsx scripts/load-test-20.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@types/node": "^24.0.0",
+    "concurrently": "^9.1.2",
+    "playwright": "^1.58.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.0"
+  }
+}

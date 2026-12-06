@@ -1,0 +1,457 @@
+import * as THREE from 'three';
+import { DRIVER_CATALOG, type KartLoadout, type KartStateSnapshot } from '@tka/shared';
+
+export interface KartVisualRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  frontWheelPivots: THREE.Group[];
+  wheels: THREE.Mesh[];
+  exhaustFlames: THREE.Mesh[];
+  brakeLights: THREE.Mesh[];
+  shieldDome: THREE.Mesh;
+  spinShieldGroup: THREE.Group;
+  frostAura: THREE.Mesh;
+  nameSprite: THREE.Sprite;
+  nameCanvas: HTMLCanvasElement;
+  nameTex: THREE.CanvasTexture;
+  lastHpText: string;
+  bodyMaterials: THREE.MeshStandardMaterial[];
+  loadoutKey: string;
+}
+
+function drawNameplate(
+  canvas: HTMLCanvasElement,
+  name: string,
+  hp: number,
+  maxHp: number,
+  shieldHp: number,
+  isLocal: boolean,
+  spawnProtected: boolean
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Pill background
+  ctx.fillStyle = 'rgba(7, 13, 29, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(8, 6, w - 16, h - 12, 12);
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = spawnProtected ? '#facc15' : isLocal ? '#22d3ee' : 'rgba(148,163,184,0.4)';
+  ctx.stroke();
+
+  // Player Name
+  ctx.font = 'bold 22px Inter, Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = isLocal ? '#67e8f9' : '#f8fafc';
+  ctx.fillText(name.slice(0, 18), w / 2, 34);
+
+  // Health bar track
+  const barX = 24;
+  const barY = 44;
+  const barW = w - 48;
+  const barH = 12;
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(barX, barY, barW, barH);
+
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  ctx.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+  ctx.fillRect(barX, barY, barW * ratio, barH);
+
+  if (shieldHp > 0) {
+    const sRatio = Math.min(1, shieldHp / 60);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(barX, barY - 4, barW * sRatio, 4);
+  }
+}
+
+export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: boolean): KartVisualRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const bodyMaterials: THREE.MeshStandardMaterial[] = [];
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: loadout.bodyColor,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: loadout.accentColor,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: '#0f172a',
+    roughness: 0.65,
+    metalness: 0.2,
+  });
+  bodyMaterials.push(mainMat, accentMat);
+
+  const isMonster = loadout.chassis === 'mini_monster';
+  const isBuggy = loadout.chassis === 'desert_buggy';
+  const isCyber = loadout.chassis === 'cyber_kart' || loadout.chassis === 'shadow_racer';
+  const isRocket = loadout.chassis === 'galaxy_rocket' || loadout.chassis === 'ocean_cruiser';
+
+  // Lower skid chassis plate
+  const frameGeo = new THREE.BoxGeometry(isMonster ? 2.0 : 1.75, 0.28, 2.75);
+  const frameMesh = new THREE.Mesh(frameGeo, darkMat);
+  frameMesh.position.set(0, 0.44, 0);
+  frameMesh.castShadow = true;
+  bodyGroup.add(frameMesh);
+
+  // Main body hull customized by chassis family
+  const hullGeo = isCyber
+    ? new THREE.BoxGeometry(1.55, 0.42, 2.35)
+    : isBuggy
+    ? new THREE.BoxGeometry(1.38, 0.34, 2.2)
+    : new THREE.BoxGeometry(1.58, 0.44, 2.3);
+  const hullMesh = new THREE.Mesh(hullGeo, mainMat);
+  hullMesh.position.set(0, 0.68, -0.05);
+  hullMesh.castShadow = true;
+  hullMesh.receiveShadow = true;
+  bodyGroup.add(hullMesh);
+
+  // Sloped front nose cone
+  const noseGeo = isRocket
+    ? new THREE.ConeGeometry(0.68, 1.1, 12)
+    : new THREE.BoxGeometry(1.26, 0.32, 0.92);
+  const noseMesh = new THREE.Mesh(noseGeo, mainMat);
+  if (isRocket) {
+    noseMesh.rotation.x = Math.PI / 2;
+    noseMesh.position.set(0, 0.68, 1.35);
+  } else {
+    noseMesh.rotation.x = 0.24;
+    noseMesh.position.set(0, 0.72, 0.92);
+  }
+  noseMesh.castShadow = true;
+  bodyGroup.add(noseMesh);
+
+  // Decal / racing stripe
+  const stripeGeo = new THREE.BoxGeometry(loadout.decal === 'stripes' ? 0.36 : 0.68, 0.04, 1.9);
+  const stripeMesh = new THREE.Mesh(stripeGeo, accentMat);
+  stripeMesh.position.set(0, 0.91, 0.08);
+  bodyGroup.add(stripeMesh);
+
+  // Side pods
+  for (const sx of [-0.82, 0.82]) {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 1.35), accentMat);
+    pod.position.set(sx, 0.64, 0.05);
+    pod.castShadow = true;
+    bodyGroup.add(pod);
+  }
+
+  // Front & rear bumpers
+  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 0.24), darkMat);
+  frontBumper.position.set(0, 0.48, 1.38);
+  bodyGroup.add(frontBumper);
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.24, 0.24), darkMat);
+  rearBumper.position.set(0, 0.49, -1.38);
+  bodyGroup.add(rearBumper);
+
+  // Headlights & Brake lights
+  const headMat = new THREE.MeshStandardMaterial({
+    color: '#e0f2fe',
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.9,
+  });
+  const brakeLights: THREE.Mesh[] = [];
+  for (const lx of [-0.62, 0.62]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.08), headMat);
+    hl.position.set(lx, 0.66, 1.44);
+    bodyGroup.add(hl);
+
+    const blMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#dc2626',
+      emissiveIntensity: 0.7,
+    });
+    const bl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), blMat);
+    bl.position.set(lx, 0.68, -1.44);
+    bodyGroup.add(bl);
+    brakeLights.push(bl);
+  }
+
+  // Rear Wing / Accessory
+  if (loadout.accessory !== 'none') {
+    for (const px of [-0.58, 0.58]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.45, 0.14), darkMat);
+      strut.position.set(px, 1.04, -1.12);
+      bodyGroup.add(strut);
+    }
+    const wing = new THREE.Mesh(
+      new THREE.BoxGeometry(loadout.accessory === 'turbo_wing' ? 1.85 : 1.45, 0.1, 0.42),
+      accentMat
+    );
+    wing.position.set(0, 1.28, -1.12);
+    wing.castShadow = true;
+    bodyGroup.add(wing);
+  }
+
+  // Exhaust pipes & flame cones
+  const exhaustColor =
+    loadout.exhaust === 'solar_fire'
+      ? '#fb923c'
+      : loadout.exhaust === 'emerald_spark'
+      ? '#4ade80'
+      : loadout.exhaust === 'violet_nebula'
+      ? '#c084fc'
+      : '#22d3ee';
+  const exhaustFlames: THREE.Mesh[] = [];
+  for (const ex of [-0.46, 0.46]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.45, 10), darkMat);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(ex, 0.62, -1.42);
+    bodyGroup.add(pipe);
+
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.14, 0.72, 10),
+      new THREE.MeshBasicMaterial({ color: exhaustColor, transparent: true, opacity: 0.9 })
+    );
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.set(ex, 0.62, -1.86);
+    flame.visible = false;
+    bodyGroup.add(flame);
+    exhaustFlames.push(flame);
+  }
+
+  // Seat & Driver character
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.48, 0.72), darkMat);
+  seat.position.set(0, 0.95, -0.25);
+  bodyGroup.add(seat);
+
+  const driverDef = DRIVER_CATALOG.find((d) => d.id === loadout.driver) ?? DRIVER_CATALOG[0]!;
+  const driverMat = new THREE.MeshStandardMaterial({ color: driverDef.primaryColor, roughness: 0.45 });
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.52, 12), driverMat);
+  torso.position.set(0, 1.28, -0.15);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+
+  const head = new THREE.Mesh(
+    loadout.driver === 'astro_bot' ? new THREE.BoxGeometry(0.46, 0.44, 0.46) : new THREE.SphereGeometry(0.27, 14, 12),
+    driverMat
+  );
+  head.position.set(0, 1.72, -0.12);
+  head.castShadow = true;
+  bodyGroup.add(head);
+
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.14, 0.16),
+    new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.7 })
+  );
+  visor.position.set(0, 1.73, 0.1);
+  bodyGroup.add(visor);
+
+  // Ears / Horns / Crown per driver or helmet choice
+  if (loadout.helmet === 'crown') {
+    const crown = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.16, 0.18, 6),
+      new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#ca8a04', emissiveIntensity: 0.4 })
+    );
+    crown.position.set(0, 2.02, -0.12);
+    bodyGroup.add(crown);
+  } else if (loadout.driver === 'turbo_fox' || loadout.helmet === 'bunny_ears' || loadout.helmet === 'horns') {
+    for (const ex of [-0.14, 0.14]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 8), accentMat);
+      ear.position.set(ex, 2.02, -0.12);
+      ear.rotation.z = ex < 0 ? 0.2 : -0.2;
+      bodyGroup.add(ear);
+    }
+  }
+
+  // Steering wheel
+  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.035, 8, 16), darkMat);
+  steeringWheel.position.set(0, 1.2, 0.42);
+  steeringWheel.rotation.x = -0.5;
+  bodyGroup.add(steeringWheel);
+
+  // 4 Wheels
+  const wheelRadius = isMonster ? 0.56 : 0.44;
+  const wheelWidth = isMonster ? 0.44 : 0.34;
+  const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
+  const rimColor =
+    loadout.wheels === 'gold_alloy'
+      ? '#facc15'
+      : loadout.wheels === 'neon_disc'
+      ? '#22d3ee'
+      : '#cbd5e1';
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: rimColor,
+    metalness: 0.65,
+    roughness: 0.25,
+    emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
+  });
+
+  const frontWheelPivots: THREE.Group[] = [];
+  const wheels: THREE.Mesh[] = [];
+  const wheelPositions: [number, number, boolean][] = [
+    [-0.98, 0.94, true],
+    [0.98, 0.94, true],
+    [-1.02, -0.92, false],
+    [1.02, -0.92, false],
+  ];
+
+  for (const [wx, wz, isFront] of wheelPositions) {
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, wheelRadius, wz);
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 16), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    tire.castShadow = true;
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth + 0.03, 12), rimMat);
+    tire.add(rim);
+    pivot.add(tire);
+    root.add(pivot);
+    wheels.push(tire);
+    if (isFront) frontWheelPivots.push(pivot);
+  }
+
+  // Protective Bubble Dome
+  const shieldDome = new THREE.Mesh(
+    new THREE.SphereGeometry(2.05, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: '#34d399',
+      transparent: true,
+      opacity: 0.26,
+      wireframe: true,
+    })
+  );
+  shieldDome.position.set(0, 1.0, 0);
+  shieldDome.visible = false;
+  root.add(shieldDome);
+
+  // Spinning Energy Shield (3 orbiting blades)
+  const spinShieldGroup = new THREE.Group();
+  spinShieldGroup.position.set(0, 0.85, 0);
+  const bladeMat = new THREE.MeshBasicMaterial({ color: '#a3e635', side: THREE.DoubleSide });
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3;
+    const blade = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), bladeMat);
+    blade.position.set(Math.cos(a) * 2.3, 0, Math.sin(a) * 2.3);
+    spinShieldGroup.add(blade);
+  }
+  spinShieldGroup.visible = false;
+  root.add(spinShieldGroup);
+
+  // Frost Aura
+  const frostAura = new THREE.Mesh(
+    new THREE.SphereGeometry(1.75, 14, 10),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.22 })
+  );
+  frostAura.position.set(0, 0.9, 0);
+  frostAura.visible = false;
+  root.add(frostAura);
+
+  // Overhead Nameplate + Health Bar
+  const nameCanvas = document.createElement('canvas');
+  nameCanvas.width = 256;
+  nameCanvas.height = 72;
+  drawNameplate(nameCanvas, name, 100, 100, 0, isLocal, false);
+  const nameTex = new THREE.CanvasTexture(nameCanvas);
+  const spriteMat = new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthTest: false });
+  const nameSprite = new THREE.Sprite(spriteMat);
+  nameSprite.position.set(0, 2.95, 0);
+  nameSprite.scale.set(3.4, 0.95, 1);
+  root.add(nameSprite);
+
+  return {
+    root,
+    bodyGroup,
+    frontWheelPivots,
+    wheels,
+    exhaustFlames,
+    brakeLights,
+    shieldDome,
+    spinShieldGroup,
+    frostAura,
+    nameSprite,
+    nameCanvas,
+    nameTex,
+    lastHpText: '',
+    bodyMaterials,
+    loadoutKey: JSON.stringify(loadout),
+  };
+}
+
+export function updateKartVisualRig(
+  rig: KartVisualRig,
+  snap: KartStateSnapshot,
+  isLocal: boolean,
+  timeSec: number,
+  braking: boolean
+): void {
+  rig.root.visible = snap.alive;
+  if (!snap.alive) return;
+
+  rig.root.position.set(snap.x, snap.y, snap.z);
+  rig.root.rotation.set(0, snap.yaw, 0);
+  rig.bodyGroup.rotation.set(snap.pitch, 0, snap.roll);
+
+  for (const pivot of rig.frontWheelPivots) {
+    pivot.rotation.y = snap.steerAngle * 0.45;
+  }
+  for (const wheel of rig.wheels) {
+    wheel.rotation.x = snap.wheelSpin;
+  }
+
+  for (const flame of rig.exhaustFlames) {
+    flame.visible = snap.boosting || snap.turboRushTimer > 0;
+    if (flame.visible) {
+      const s = 0.85 + 0.35 * Math.sin(timeSec * 45);
+      flame.scale.set(1, s, 1);
+    }
+  }
+
+  for (const bl of rig.brakeLights) {
+    const m = bl.material as THREE.MeshStandardMaterial;
+    m.emissiveIntensity = braking ? 2.0 : 0.45;
+  }
+
+  rig.shieldDome.visible = snap.shieldHp > 0 || snap.spawnProtection > 0;
+  if (rig.shieldDome.visible) {
+    rig.shieldDome.rotation.y = timeSec * 2.2;
+    const mat = rig.shieldDome.material as THREE.MeshBasicMaterial;
+    mat.color.set(snap.spawnProtection > 0 ? '#facc15' : '#34d399');
+  }
+
+  rig.spinShieldGroup.visible = snap.spinShieldTimer > 0;
+  if (rig.spinShieldGroup.visible) {
+    rig.spinShieldGroup.rotation.y = timeSec * 8.0;
+  }
+
+  rig.frostAura.visible = snap.frostTimer > 0;
+
+  const isGhost = snap.ghostTimer > 0;
+  for (const mat of rig.bodyMaterials) {
+    mat.transparent = isGhost;
+    mat.opacity = isGhost ? 0.38 : 1;
+  }
+
+  // Hide overhead nameplate for local player in hood camera; show for opponents
+  const hpKey = `${snap.name}|${snap.hp}|${snap.shieldHp}|${snap.spawnProtection > 0 ? 1 : 0}`;
+  if (hpKey !== rig.lastHpText) {
+    rig.lastHpText = hpKey;
+    drawNameplate(
+      rig.nameCanvas,
+      snap.name,
+      snap.hp,
+      snap.maxHp,
+      snap.shieldHp,
+      isLocal,
+      snap.spawnProtection > 0
+    );
+    rig.nameTex.needsUpdate = true;
+  }
+}
+
+export function disposeKartVisualRig(rig: KartVisualRig): void {
+  rig.nameTex.dispose();
+  rig.root.traverse((obj) => {
+    if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+    const mat = (obj as THREE.Mesh).material;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else if (mat) mat.dispose();
+  });
+}

@@ -1,0 +1,397 @@
+import {
+  BOT_NAME_POOL,
+  DEFAULT_LOADOUT,
+  DRIVER_CATALOG,
+  BODY_COLOR_PALETTE,
+  GAME_CONFIG,
+  KART_CHASSIS_CATALOG,
+  MAPS,
+  type BotDifficulty,
+  type ExplosionEvent,
+  type KartLoadout,
+  type KartStateSnapshot,
+  type MapDefinition,
+  type MapId,
+  type MatchPhase,
+  type MatchSnapshot,
+} from '@tka/shared';
+import { computeBotInput, createBotBrain, type BotBrainState } from './bots.js';
+import { createMysteryBoxes, fireWeapon, stepCombat, stepMysteryBoxes, type CombatContext } from './combat.js';
+import { createKartEntity, resolveKartCollisions, stepKartPhysics, toKartSnapshot, type KartEntity, type SimInput } from './kart.js';
+
+export interface ArenaConfig {
+  roomId: string;
+  roomCode: string;
+  roomName: string;
+  isPrivate: boolean;
+  mapId: MapId;
+  botCount?: number;
+  botDifficulty?: BotDifficulty;
+  matchDurationSec?: number;
+  countdownSec?: number;
+  resultsDurationSec?: number;
+  seed?: number;
+}
+
+export function createSeededRng(seed = Date.now()): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export function sortLeaderboard(karts: KartStateSnapshot[]): KartStateSnapshot[] {
+  return [...karts].sort((a, b) => {
+    if (b.kills !== a.kills) return b.kills - a.kills;
+    if (a.deaths !== b.deaths) return a.deaths - b.deaths;
+    if (b.assists !== a.assists) return b.assists - a.assists;
+    return b.damageDealt - a.damageDealt;
+  });
+}
+
+export function determineWinners(sorted: KartStateSnapshot[]): KartStateSnapshot[] {
+  if (sorted.length === 0) return [];
+  const top = sorted[0]!;
+  return sorted.filter(
+    (k) => k.kills === top.kills && k.deaths === top.deaths && k.assists === top.assists
+  );
+}
+
+export class ArenaSimulation {
+  readonly roomId: string;
+  readonly roomCode: string;
+  roomName: string;
+  isPrivate: boolean;
+  hostId = '';
+  map: MapDefinition;
+  phase: MatchPhase = 'waiting';
+  tick = 0;
+  timeRemainingSec: number;
+  phaseTimerSec = 0;
+  matchDurationSec: number;
+  countdownSec: number;
+  resultsDurationSec: number;
+  botDifficulty: BotDifficulty;
+  readonly ctx: CombatContext;
+  private botBrains = new Map<string, BotBrainState>();
+  private latestInputs = new Map<string, SimInput>();
+
+  constructor(cfg: ArenaConfig) {
+    this.roomId = cfg.roomId;
+    this.roomCode = cfg.roomCode;
+    this.roomName = cfg.roomName;
+    this.isPrivate = cfg.isPrivate;
+    this.map = MAPS[cfg.mapId];
+    this.matchDurationSec = cfg.matchDurationSec ?? GAME_CONFIG.matchDurationSec;
+    this.countdownSec = cfg.countdownSec ?? GAME_CONFIG.countdownSec;
+    this.resultsDurationSec = cfg.resultsDurationSec ?? GAME_CONFIG.resultsDurationSec;
+    this.timeRemainingSec = this.matchDurationSec;
+    this.botDifficulty = cfg.botDifficulty ?? 'normal';
+
+    this.ctx = {
+      map: this.map,
+      karts: new Map(),
+      projectiles: [],
+      boxes: createMysteryBoxes(this.map),
+      killFeed: [],
+      events: [],
+      simTimeSec: 0,
+      nextIdCounter: 0,
+      rng: createSeededRng(cfg.seed ?? 20261206),
+    };
+
+    if (cfg.botCount && cfg.botCount > 0) {
+      this.spawnBots(cfg.botCount);
+    }
+  }
+
+  setMap(mapId: MapId): void {
+    this.map = MAPS[mapId];
+    this.ctx.map = this.map;
+    this.resetMatchEntities();
+  }
+
+  getActiveHumanCount(): number {
+    let n = 0;
+    for (const k of this.ctx.karts.values()) {
+      if (!k.isBot) n++;
+    }
+    return n;
+  }
+
+  getBotCount(): number {
+    let n = 0;
+    for (const k of this.ctx.karts.values()) {
+      if (k.isBot) n++;
+    }
+    return n;
+  }
+
+  spawnBots(count: number): void {
+    const capped = Math.min(count, GAME_CONFIG.maxPlayers - this.getActiveHumanCount());
+    for (let i = 0; i < capped; i++) {
+      const id = `bot_${i + 1}`;
+      if (this.ctx.karts.has(id)) continue;
+      const sp = this.map.spawnPoints[(i * 3) % this.map.spawnPoints.length]!;
+      const loadout: KartLoadout = {
+        ...DEFAULT_LOADOUT,
+        chassis: KART_CHASSIS_CATALOG[i % KART_CHASSIS_CATALOG.length]!.id,
+        driver: DRIVER_CATALOG[i % DRIVER_CATALOG.length]!.id,
+        bodyColor: BODY_COLOR_PALETTE[i % BODY_COLOR_PALETTE.length]!,
+      };
+      const name = `${BOT_NAME_POOL[i % BOT_NAME_POOL.length]!} [BOT]`;
+      const bot = createKartEntity(id, name, sp, loadout, true);
+      this.ctx.karts.set(id, bot);
+      this.botBrains.set(id, createBotBrain(this.map, i));
+    }
+  }
+
+  addHumanPlayer(id: string, name: string, loadout: KartLoadout = DEFAULT_LOADOUT): KartEntity {
+    if (this.getActiveHumanCount() >= GAME_CONFIG.maxPlayers) {
+      throw new Error('Room is full (20/20 players)');
+    }
+    // Evict one bot if total karts would exceed 20
+    if (this.ctx.karts.size >= GAME_CONFIG.maxPlayers) {
+      for (const [kid, k] of this.ctx.karts.entries()) {
+        if (k.isBot) {
+          this.ctx.karts.delete(kid);
+          this.botBrains.delete(kid);
+          break;
+        }
+      }
+    }
+    const sp = this.map.spawnPoints[this.ctx.karts.size % this.map.spawnPoints.length]!;
+    const kart = createKartEntity(id, name, sp, loadout, false);
+    this.ctx.karts.set(id, kart);
+    if (!this.hostId) this.hostId = id;
+    return kart;
+  }
+
+  removePlayer(id: string): void {
+    this.ctx.karts.delete(id);
+    this.botBrains.delete(id);
+    this.latestInputs.delete(id);
+    if (this.hostId === id) {
+      this.hostId = '';
+      for (const k of this.ctx.karts.values()) {
+        if (!k.isBot) {
+          this.hostId = k.id;
+          break;
+        }
+      }
+    }
+  }
+
+  setInput(playerId: string, input: SimInput, seq?: number): void {
+    this.latestInputs.set(playerId, input);
+    const k = this.ctx.karts.get(playerId);
+    if (k && seq !== undefined) k.lastAckSeq = seq;
+  }
+
+  startCountdown(): void {
+    if (this.phase === 'waiting' || this.phase === 'results') {
+      this.resetMatchEntities();
+      this.phase = 'countdown';
+      this.phaseTimerSec = this.countdownSec;
+    }
+  }
+
+  startImmediately(): void {
+    this.resetMatchEntities();
+    this.phase = 'active';
+    this.timeRemainingSec = this.matchDurationSec;
+    this.phaseTimerSec = 0;
+  }
+
+  resetMatchEntities(): void {
+    this.timeRemainingSec = this.matchDurationSec;
+    this.ctx.projectiles = [];
+    this.ctx.killFeed = [];
+    this.ctx.boxes = createMysteryBoxes(this.map);
+    let idx = 0;
+    for (const k of this.ctx.karts.values()) {
+      const sp = this.map.spawnPoints[(idx * 2) % this.map.spawnPoints.length]!;
+      idx++;
+      k.x = sp.x;
+      k.y = sp.y;
+      k.z = sp.z;
+      k.yaw = sp.yaw;
+      k.vx = 0;
+      k.vy = 0;
+      k.vz = 0;
+      k.pitch = 0;
+      k.roll = 0;
+      k.hp = k.maxHp;
+      k.shieldHp = 0;
+      k.alive = true;
+      k.respawnTimer = 0;
+      k.spawnProtection = GAME_CONFIG.spawnProtectionSec;
+      k.weaponId = null;
+      k.weaponAmmo = 0;
+      k.weaponCooldown = 0;
+      k.drifting = false;
+      k.driftCharge = 0;
+      k.driftBoostTimer = 0;
+      k.padTimer = 0;
+      k.turboRushTimer = 0;
+      k.spinShieldTimer = 0;
+      k.ghostTimer = 0;
+      k.frostTimer = 0;
+      k.kills = 0;
+      k.deaths = 0;
+      k.assists = 0;
+      k.streak = 0;
+      k.bestStreak = 0;
+      k.damageDealt = 0;
+      k.damageTaken = 0;
+      k.boxesCollected = 0;
+      k.shotsFired = 0;
+      k.shotsHit = 0;
+      k.recentDamagers.clear();
+      k.spinHitCooldowns.clear();
+      k.lastGroundedPos = { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw };
+    }
+  }
+
+  step(dt: number = GAME_CONFIG.simDt): {
+    events: ExplosionEvent[];
+    pickups: { kartId: string; weaponId: string; boxId: number }[];
+  } {
+    this.tick += 1;
+    this.ctx.simTimeSec += dt;
+    this.ctx.events = [];
+
+    // State machine transitions
+    if (this.phase === 'waiting') {
+      if (!this.isPrivate && this.getActiveHumanCount() >= GAME_CONFIG.minPlayersPublicStart) {
+        this.startCountdown();
+      }
+      return { events: [], pickups: [] };
+    }
+
+    if (this.phase === 'countdown') {
+      this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+      if (this.phaseTimerSec <= 0) {
+        this.phase = 'active';
+        this.timeRemainingSec = this.matchDurationSec;
+      }
+      return { events: [], pickups: [] };
+    }
+
+    if (this.phase === 'finished') {
+      this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+      if (this.phaseTimerSec <= 0) {
+        this.phase = 'celebration';
+        this.phaseTimerSec = GAME_CONFIG.celebrationSec;
+      }
+      return { events: [], pickups: [] };
+    }
+
+    if (this.phase === 'celebration') {
+      this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+      if (this.phaseTimerSec <= 0) {
+        this.phase = 'results';
+        this.phaseTimerSec = this.resultsDurationSec;
+      }
+      return { events: [], pickups: [] };
+    }
+
+    if (this.phase === 'results') {
+      this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+      if (this.phaseTimerSec <= 0) {
+        if (!this.isPrivate && this.getActiveHumanCount() >= GAME_CONFIG.minPlayersPublicStart) {
+          this.startCountdown();
+        } else {
+          this.resetMatchEntities();
+          this.phase = 'waiting';
+        }
+      }
+      return { events: [], pickups: [] };
+    }
+
+    // Active combat simulation
+    this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+    if (this.timeRemainingSec <= 0) {
+      this.phase = 'finished';
+      this.phaseTimerSec = GAME_CONFIG.finishedFreezeSec;
+      return { events: [], pickups: [] };
+    }
+
+    const kartList = Array.from(this.ctx.karts.values());
+    for (const k of kartList) {
+      let input: SimInput;
+      if (k.isBot) {
+        const brain = this.botBrains.get(k.id) ?? createBotBrain(this.map, 0);
+        this.botBrains.set(k.id, brain);
+        input = computeBotInput(
+          k,
+          brain,
+          this.map,
+          kartList,
+          this.ctx.boxes,
+          this.ctx.projectiles,
+          this.botDifficulty,
+          dt,
+          this.ctx.rng
+        );
+      } else {
+        input = this.latestInputs.get(k.id) ?? {
+          throttle: 0,
+          steer: 0,
+          drift: false,
+          fire: false,
+          recover: false,
+        };
+      }
+
+      stepKartPhysics(k, input, this.map, dt, true);
+      if (input.fire) {
+        fireWeapon(this.ctx, k);
+      }
+    }
+
+    resolveKartCollisions(kartList);
+    const pickups = stepMysteryBoxes(this.ctx, dt);
+    stepCombat(this.ctx, dt);
+
+    return { events: this.ctx.events, pickups };
+  }
+
+  getSnapshot(spectatorCount = 0): MatchSnapshot {
+    const karts = Array.from(this.ctx.karts.values()).map(toKartSnapshot);
+    return {
+      roomId: this.roomId,
+      roomCode: this.roomCode,
+      roomName: this.roomName,
+      isPrivate: this.isPrivate,
+      hostId: this.hostId,
+      mapId: this.map.id,
+      phase: this.phase,
+      tick: this.tick,
+      timeRemainingSec: Number(this.timeRemainingSec.toFixed(2)),
+      phaseTimerSec: Number(this.phaseTimerSec.toFixed(2)),
+      maxPlayers: GAME_CONFIG.maxPlayers,
+      activePlayerCount: this.getActiveHumanCount(),
+      spectatorCount,
+      botDifficulty: this.botDifficulty,
+      karts,
+      projectiles: this.ctx.projectiles.map((p) => ({
+        id: p.id,
+        ownerId: p.ownerId,
+        weaponId: p.weaponId,
+        x: Number(p.x.toFixed(2)),
+        y: Number(p.y.toFixed(2)),
+        z: Number(p.z.toFixed(2)),
+        vx: Number(p.vx.toFixed(2)),
+        vy: Number(p.vy.toFixed(2)),
+        vz: Number(p.vz.toFixed(2)),
+        radius: p.radius,
+        armed: p.armed,
+        ttl: Number(p.ttl.toFixed(2)),
+      })),
+      boxes: this.ctx.boxes.map((b) => ({ ...b })),
+      killFeed: [...this.ctx.killFeed],
+    };
+  }
+}

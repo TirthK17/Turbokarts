@@ -1,0 +1,10 @@
+# Turbo Karts Arena — Development Roadmap
+
+- **Phase 1 — Project Foundation**: Monorepo (`apps/client`, `apps/server`, `packages/shared`, `packages/simulation`), TypeScript strict mode, Vite + React + Tailwind CSS, Colyseus server setup, Vitest + Playwright scaffolding, core documentation.
+- **Phase 2 — 3D Driving Prototype**: Fixed-step 3D arcade vehicle physics, ramps/bridges/platforms, drift & boost mechanics, smooth chase camera with obstacle avoidance, stylized Three.js Tropical Turbo Bay arena & kart models, cross-device controls (Keyboard, Mouse, Touch, Gamepad).
+- **Phase 3 — Offline Combat & AI Bots**: 32 Mystery Weapon Boxes with roulette HUD, 10 offensive weapons + 4 utility items, HP/shields/spawn-protection, kill attribution & assists, cartoon explosions, 3-second respawn, live kill feed & scoreboard, 10-minute match timer, Easy/Normal/Hard AI bots with waypoint navigation.
+- **Phase 4 — Authoritative Online Multiplayer**: Colyseus server rooms (60 Hz tick, 20 Hz state sync), Zod input validation & anti-cheat, client-side prediction & reconciliation, remote interpolation, Quick Play public matchmaking, 6-char private room codes & invite links, host controls, 30s reconnection window.
+- **Phase 5 — Full 20-Player Capacity & Load Verification**: 20-client simultaneous concurrency, 21st player rejection, room isolation, simulated latency/packet loss verification, full 600-second server match benchmark.
+- **Phase 6 — Visual, Audio & UI Polish**: Procedural Web Audio 3D positional synthesizer (engine pitch, drift tire screech, pickups, roulette, weapon FX, explosions, countdown, victory), main menu with animated 3D background, loading & error handling screens, comprehensive graphics/display/effects/controls/audio settings.
+- **Phase 7 — Additional Content**: Neon Metro, Canyon Chaos, Cosmic Circuit, Candy Kingdom maps; full 3D Garage with 8 karts & 6 drivers; local XP/levels/coins/achievements/daily challenges.
+- **Phase 8 — Cross-Device Optimization & Release**: Desktop/tablet/mobile responsive validation, Playwright E2E suite, production build, Docker & LAN/Internet deployment guides.
