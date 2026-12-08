@@ -1,7 +1,28 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Phases 1 through 8 Implemented & Verified** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`.
+**v0.2.0 — Cartoon graphics upgrade and two new arenas, 2026-12-07** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Deployment is deferred at the user's request while game quality is improved. Physical-device validation remains outstanding.
+
+## Cartoon Graphics and Arena Expansion
+- User selected bright cartoon kart combat and volcano-island/snowy-mountain themes. Reviewed official Smash Karts pages and Tall Team screenshot references; all shipped geometry, textures, previews and map layouts are original and generated locally.
+- Added **Ember Island** (twin raised decks, connecting bridge and underpass) and **Alpine Rush** (long summit bridge, valley routes and two terraces), bringing the catalog to **7 arenas**. Both have 32 pickups, 32 clear spawns, connected bot navigation and three boost pads, and are registered for practice and online matchmaking.
+- Rounded body panels/bumpers, brighter lighting and paint, larger heads/readable visors, improved wheel spokes, softer protection bubbles, and cosmetic steering lean/braking pitch. Added 20 pooled contact shadows and 240 pooled temporary ground tire marks, with blue/orange sparks tied to actual drift thresholds. Low particle mode disables tire marks; reduced-motion mode disables the added body lean/pitch.
+- Added volcano, mountain and snow-pine scenery and map cards with actual route previews. Fixed full-deck trim hiding road colors, matched rock visuals to collision extents, and preserved configured water elevation during animation.
+- Simulation handling and match rules are preserved. Lava is decorative outside the boundary, and packed snow does not introduce an ice traction mechanic.
+
+## Production Pass — Current Working Tree
+- Server-owned timing replaces client join-option overrides. Validated host edits are limited to the lobby, with host rematches permitted from results. Handled messages share rate limiting; disconnected racers release held input, and full public rooms leave quick-match listings.
+- Session reload restores the same seat and acknowledged input sequence. Room/round IDs deduplicate local match rewards. Practice pauses in settings and keeps results visible until the player chooses another action.
+- Compact movement frames reuse roster/static fields at 20 Hz; full snapshots cover roster and phase changes. Idle lobbies and directory metadata update on changes. Rendering adds a procedural kart showroom and reuses/batches arena geometry, with revised menu, HUD and touch layouts.
+- Build commands compile shared packages before their consumers, Vite reads root environment settings, and Docker builds before pruning development dependencies. Deployment, architecture and design documentation now describe the actual behavior and split Cloudflare Pages/Render configuration.
+- Continuation fix: embedded the favicon in the client page after reproducing a delayed `/favicon.ico` request during disconnected practice. E2E now rejects any network request during that practice flow and captures console/page errors from every test context. Added a live-server regression covering lobby edits, rejected mid-match map/bot/reset commands, and ignored client-sent position/health/ammo fields.
+
+## Latest Verification — 2026-12-07
+- `npm test`: passed, **8/8 legacy tests + 26/26 Vitest tests across 6 files**. New checks cover graph connectivity, clear spawns, pickup surface heights, actual driving up every new ramp, underpasses, and deterministic 20-racer/30-second bot runs with pickups. Existing physics, combat, latency, authority, frame parity and full simulated 600-second benchmark checks still pass.
+- Expanded `npm run test:e2e`: passed the final run, including the full production build. Verified the seven-map catalog, both new maps offline, zero offline requests, settings pause, Alpine Rush mobile portrait/landscape controls, and Ember Island online with guest reload, results, rematch and career history. No captured console/page errors.
+- `npm run typecheck`: passed across all four workspaces during implementation; the final E2E build also compiles all workspaces and checks frontend types. `git diff --check`: passed (Git prints line-ending normalization warnings).
+- Captures are in `test-results/visual/`: `e2e_menu.png`, `e2e_garage.png`, `e2e_desktop_play.png`, `e2e_map_catalog.png`, `e2e_ember_island.png`, `e2e_alpine_rush.png`, and `e2e_mobile_play.png`. Visually reviewed menu, catalog, both new arenas and Alpine Rush mobile. Software SwiftShader captures establish functional/visual behavior, not physical-device performance.
+- **Earlier-session soak evidence**: the interrupted production session reported a full 20-client match completing in **601.0 wall-clock seconds**, rejecting the 21st racer, receiving **240,670 updates**, with **0 recorded errors**. This was recovered from that session's progress message; the full soak was not rerun on 2026-12-07 and does not establish a full-duration soak on the new arenas.
 
 ## Completed Features
 - **Phase 1 — Foundation & Monorepo**: Created npm workspace layout (`packages/shared`, `packages/simulation`, `apps/client`, `apps/server`, `tests/`, `scripts/`, `docs/`) with strict TypeScript, Vite 8, React 19, Tailwind CSS v4, Colyseus 0.18.x, Zod, Vitest, and Playwright. Preserved v0.1.0 standalone prototype (`index.html`, `src/*`, `tests/physics.test.cjs`).
@@ -11,7 +32,7 @@
 - **Phase 6 & 7 — Visuals, Audio, All-Device Controls, Maps, Garage & Progression**: Added Three.js stylized karts (8 chassis × 6 original cartoon drivers), 5 complete arenas (`Tropical Turbo Bay`, `Neon Metro`, `Canyon Chaos`, `Cosmic Circuit`, `Candy Kingdom`), Web Audio 3D positional synthesizer, pooled particle system, minimap, settings (graphics/display/effects/remappable controls/audio + Restore Defaults), multi-touch virtual joystick & pedals for mobile/tablet, Gamepad API, and local XP/Level/Coins/Daily Challenge/7 Achievements.
 - **Phase 8 — Deployment & Tests**: Added `docs/DEPLOYMENT.md`, `apps/server/Dockerfile`, `.env.example`, `scripts/load-test-20.ts`, and `scripts/run-e2e.ts`.
 
-## Verification & Measurements
+## Baseline Verification & Measurements (Historical)
 - **Typecheck & Build (`npm run typecheck && npm run build`)**: Passed cleanly across all 4 workspaces (`dist/` outputs `three`, `react`, and app chunks cleanly).
 - **Legacy Physics Regression (`node --test tests/physics.test.cjs`)**: 8/8 tests passed.
 - **Vitest Suites (`npm test`)**: 4 test files, 16/16 tests passed:
@@ -23,8 +44,9 @@
 - **20-Client WebSocket Load Test (`npx tsx scripts/load-test-20.ts --duration=20`)**: Passed in 21.1s (`matchCompleted=true`, 21st client rejected, `8672` snapshots, `avgTickMs=0.136`, `maxTickMs=0.933`, `RSS=183.6MB`, `errors=0`).
 
 ## Pending / Partially Verified Items
-- Full 600-second wall-clock 20-client WebSocket soak test (`npm run test:multiplayer` without `--duration=20`) was substituted during this session with a 20-second live 20-client WebSocket test plus a 36,000-tick (600 simulated seconds) 20-kart simulation benchmark; run `npm run test:multiplayer` before production launch for full 10-minute real-time soak verification.
-- Reference gameplay video was not attached in the workspace, so all mechanics and aesthetics were derived from `Turbo-Karts-Arena-Master-Prompt.md`.
+- Docker build/run, clean-install validation in an empty checkout, actual Cloudflare Pages/Render deployment, and physical Android/iOS/laptop playtests were not performed in this continuation. Docker is unavailable on this machine. The guide supplies hosting settings; no live service was published.
+- The full local soak was reported by the earlier production session as recorded above. Repeat it on the intended deployment hardware before launch. Load-driver `maxTickMs` is the maximum sampled smoothed average from pings, not the maximum individual simulation tick, and its RSS includes server and test clients together.
+- No reference gameplay video was attached. The original baseline followed `Turbo-Karts-Arena-Master-Prompt.md`; this graphics pass also used official Smash Karts web pages and screenshot references, without a hands-on live-game comparison.
 - Optional PostgreSQL persistent accounts and Redis multi-node scaling remain future Phase 7+ backend extensions when deploying multi-instance cloud servers.
 - `tests/browser_smoke.py` requires Python `playwright` (not installed in global Python); E2E coverage uses Node Playwright (`npm run test:e2e`).
 
@@ -41,6 +63,6 @@ npm run build && npm run start   # Single-port production server: http://localho
 ```
 
 ## Next Development Tasks
-1. Execute full 600-second wall-clock 20-client WebSocket soak test (`npm run test:multiplayer`).
-2. Playtest on physical Android/iOS phones and laptops over LAN IP (`http://<LAN_IP>:2567`) to fine-tune touch pedal ergonomics and WebGL frame pacing on target hardware.
-3. Add optional PostgreSQL account persistence and Redis presence driver if scaling horizontally across multiple game server nodes.
+1. Human playtesting of the new routes, visual clarity and combat balance; measure physical Android/iOS/laptop frame pacing and touch ergonomics over LAN (`http://<LAN_IP>:2567`).
+2. After the user is satisfied with game quality: validate a fresh install, Docker build and full-duration soak on intended hardware, then verify hosting. No deployment is requested yet.
+3. Add optional PostgreSQL account persistence and Redis presence/room routing only if scaling horizontally across multiple game server nodes.

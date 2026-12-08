@@ -9,11 +9,13 @@ export function MinimapCanvas() {
   useEffect(() => {
     if (!showMinimap) return;
     let raf = 0;
+    let lastTick = -1;
     const draw = () => {
       const canvas = canvasRef.current;
       const snap = useGameStore.getState().latestSnapshot;
       const localId = useGameStore.getState().hud.localId;
-      if (canvas && snap) {
+      if (canvas && snap && snap.tick !== lastTick) {
+        lastTick = snap.tick;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const map = MAPS[snap.mapId];

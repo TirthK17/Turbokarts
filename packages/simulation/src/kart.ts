@@ -192,6 +192,11 @@ export function toKartSnapshot(k: KartEntity): KartStateSnapshot {
     shotsFired: k.shotsFired,
     shotsHit: k.shotsHit,
     lastAckSeq: k.lastAckSeq,
+    driftBoostsCount: k.driftBoostsCount,
+    grounded: k.grounded,
+    driftBoostTimer: k.driftBoostTimer,
+    padTimer: k.padTimer,
+    onPad: k.onPad,
     loadout: k.loadout,
   };
 }

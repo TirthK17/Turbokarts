@@ -1,5 +1,5 @@
 import { Client } from '@colyseus/sdk';
-import type { MatchSnapshot } from '@tka/shared';
+import { decodeFrame, type MatchFrame, type MatchSnapshot } from '@tka/shared';
 import { createGameServer } from '../apps/server/src/index.js';
 
 function getArgNumber(name: string, fallback: number): number {
@@ -15,7 +15,7 @@ async function main() {
   const playerCount = Math.min(20, getArgNumber('players', 20));
   console.log(`[LoadTest] Starting authoritative server for ${playerCount}-client ${durationSec}s match...`);
 
-  const srv = await createGameServer(0, '127.0.0.1');
+  const srv = await createGameServer(0, '127.0.0.1', { countdownSec: 1, matchDurationSec: durationSec });
   const addr = srv.httpServer.address();
   const port = typeof addr === 'object' && addr ? addr.port : 2567;
   const wsUrl = `ws://127.0.0.1:${port}`;
@@ -30,16 +30,22 @@ async function main() {
   const hostClient = new Client(wsUrl);
   const hostRoom = await hostClient.create('arena_private', {
     name: 'LoadHost_1',
+    frameV1: true,
     isPrivate: true,
     mapId: 'tropical_turbo_bay',
-    testCountdownSec: 1,
-    testMatchDurationSec: durationSec,
-    testResultsDurationSec: 5,
   });
   rooms.push(hostRoom);
 
   const wireRoom = (r: any) => {
+    let base: MatchSnapshot | undefined;
+    r.onMessage('state_frame', (frame: MatchFrame) => {
+      if (base) {
+        base = decodeFrame(base, frame);
+        totalSnapshots++;
+      }
+    });
     r.onMessage('state_snapshot', (snap: MatchSnapshot) => {
+      base = snap;
       totalSnapshots++;
       if (snap.phase === 'finished' || snap.phase === 'celebration' || snap.phase === 'results') {
         matchCompleted = true;
@@ -63,7 +69,7 @@ async function main() {
   for (let i = 2; i <= playerCount; i++) {
     const c = new Client(wsUrl);
     joinTasks.push(
-      c.joinById(hostRoom.roomId, { name: `LoadBot_${i}` }).then((r) => {
+      c.joinById(hostRoom.roomId, { name: `LoadBot_${i}`, frameV1: true }).then((r) => {
         wireRoom(r);
         return r;
       })
@@ -91,7 +97,7 @@ async function main() {
 
   let seq = 0;
   const startMs = Date.now();
-  const deadlineMs = startMs + (durationSec + 4) * 1000;
+  const deadlineMs = startMs + (durationSec + 30) * 1000;
 
   while (Date.now() < deadlineMs && !matchCompleted) {
     seq += 1;

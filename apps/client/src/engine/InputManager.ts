@@ -12,6 +12,8 @@ export interface TouchInputState {
 export class InputManager {
   private pressedKeys = new Set<string>();
   private mouseFire = false;
+  private gasPedal = false;
+  private brakePedal = false;
   private recoverQueued = false;
   private touch: TouchInputState = {
     steer: 0,
@@ -37,7 +39,6 @@ export class InputManager {
     this.settings = settings;
     this.onAction = callbacks.onAction;
     this.onScoreboardChange = callbacks.onScoreboardChange;
-    this.bindWindowEvents();
   }
 
   updateSettings(settings: GameSettings): void {
@@ -45,16 +46,20 @@ export class InputManager {
   }
 
   setGameplayActive(active: boolean): void {
+    if (this.gameplayActive === active) return;
     this.gameplayActive = active;
     if (!active) {
-      this.pressedKeys.clear();
-      this.mouseFire = false;
-      this.onScoreboardChange?.(false);
+      this.handleBlur();
     }
   }
 
   setTouchState(patch: Partial<TouchInputState>): void {
     Object.assign(this.touch, patch);
+  }
+
+  setPedal(pedal: 'gas' | 'brake', down: boolean): void {
+    if (pedal === 'gas') this.gasPedal = down;
+    else this.brakePedal = down;
   }
 
   queueRecover(): void {
@@ -122,6 +127,7 @@ export class InputManager {
   };
 
   private handleBlur = (): void => {
+    this.recoverQueued = this.gasPedal = this.brakePedal = false;
     this.pressedKeys.clear();
     this.mouseFire = false;
     this.touch = { steer: 0, throttle: 0, drift: false, fire: false, recover: false };
@@ -132,13 +138,17 @@ export class InputManager {
     this.mouseFire = down;
   }
 
-  private bindWindowEvents(): void {
+  bindWindowEvents(): void {
+    window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
   }
 
+  private handlePointerUp = (): void => { this.mouseFire = false; };
+
   dispose(): void {
+    window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
@@ -180,9 +190,10 @@ export class InputManager {
     const keyThrottle = (this.isActionDown('forward') ? 1 : 0) - (this.isActionDown('back') ? 1 : 0);
     const keySteer = (this.isActionDown('left') ? 1 : 0) - (this.isActionDown('right') ? 1 : 0);
     const keyDrift = this.isActionDown('drift');
-    const keyFire = this.isActionDown('fire') || this.mouseFire;
+    const keyFire = this.isActionDown('fire') || (this.settings.mouseFire && this.mouseFire);
 
     const gp = this.settings.controlScheme === 'keyboard' ? {} : this.readGamepad();
+    if (!this.gameplayActive) return { throttle: 0, steer: 0, drift: false, fire: false, recover: false };
     const sens = this.settings.steeringSensitivity;
 
     const rawSteer =
@@ -204,7 +215,7 @@ export class InputManager {
     this.touch.recover = false;
 
     return {
-      throttle: Math.max(-1, Math.min(1, throttle)),
+      throttle: this.brakePedal ? -1 : this.gasPedal ? 1 : Math.max(-1, Math.min(1, throttle)),
       steer: Math.max(-1, Math.min(1, rawSteer * sens)),
       drift: keyDrift || this.touch.drift || Boolean(gp.drift),
       fire: keyFire || this.touch.fire || Boolean(gp.fire),

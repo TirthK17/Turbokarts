@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { Client } from '@colyseus/sdk';
 import { createGameServer } from '../../apps/server/src/index.js';
-import type { MatchSnapshot } from '@tka/shared';
+import { WEAPONS, type MatchSnapshot } from '@tka/shared';
 
 let srv: Awaited<ReturnType<typeof createGameServer>>;
 let wsUrl = '';
 let httpUrl = '';
 
 beforeAll(async () => {
-  srv = await createGameServer(0, '127.0.0.1');
+  srv = await createGameServer(0, '127.0.0.1', { countdownSec: 0.2 });
   const addr = srv.httpServer.address();
   const port = typeof addr === 'object' && addr ? addr.port : 2567;
   wsUrl = `ws://127.0.0.1:${port}`;
@@ -78,6 +78,7 @@ describe('Colyseus Authoritative 20-Player Multiplayer Server', () => {
     const hostSub = attachListeners(hostRoom);
     const welcomeSnap = await hostSub.waitWelcome();
 
+    expect(welcomeSnap.timeRemainingSec).toBe(600);
     expect(welcomeSnap.roomCode.length).toBe(6);
     expect(welcomeSnap.karts[0]!.name).not.toContain('<script>');
 
@@ -165,6 +166,37 @@ describe('Colyseus Authoritative 20-Player Multiplayer Server', () => {
 
     await room2.leave();
     await Promise.all(rooms.map((r) => r.leave()));
+  });
+
+  test('live matches reject map and bot edits, and ignore client-owned health and positions', async () => {
+    const room = await new Client(wsUrl).create('arena_private', { name: 'Host', frameV1: false });
+    const sub = attachListeners(room);
+    try {
+      await sub.waitWelcome();
+      room.send('host_action', { action: 'change_map', mapId: 'neon_metro' });
+      await sub.waitFor(s => s.mapId === 'neon_metro');
+      room.send('host_action', { action: 'set_bots', botCount: 1, botDifficulty: 'easy' });
+      await sub.waitFor(s => s.karts.length === 2);
+      room.send('host_action', { action: 'start_match' });
+      const active = await sub.waitFor(s => s.phase === 'active');
+
+      room.send('host_action', { action: 'change_map', mapId: 'candy_kingdom' });
+      room.send('host_action', { action: 'set_bots', botCount: 19, botDifficulty: 'hard' });
+      room.send('host_action', { action: 'start_match' });
+      room.send('input', { seq: 1, tick: 1, throttle: 0, steer: 0, drift: false, fire: false,
+        recover: false, x: 99999, hp: 99999, weaponAmmo: 99999 });
+      const next = await sub.waitFor(s => s.karts.some(k => k.id === room.sessionId && k.lastAckSeq === 1));
+      expect(next.phase).toBe('active');
+      expect(next.round).toBe(active.round);
+      expect(next.mapId).toBe('neon_metro');
+      expect(next.karts.length).toBe(2);
+      const racer = next.karts.find(k => k.id === room.sessionId)!;
+      expect(racer.hp).toBeLessThanOrEqual(100);
+      expect(Math.abs(racer.x)).toBeLessThan(1000);
+      expect(racer.weaponAmmo).toBeLessThanOrEqual(racer.weaponId ? WEAPONS[racer.weaponId].ammo : 0);
+    } finally {
+      await room.leave();
+    }
   });
 
   test('reconnection within 30s window preserves player slot', async () => {

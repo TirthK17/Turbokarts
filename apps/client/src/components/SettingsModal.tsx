@@ -29,13 +29,15 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
   const restoreDefaults = useGameStore((s) => s.restoreDefaultSettings);
   const screen = useGameStore((s) => s.screen);
 
+  const sessionMode = useGameStore(s => s.sessionMode);
   const [tab, setTab] = useState<'graphics' | 'controls' | 'audio'>('graphics');
   const [rebinding, setRebinding] = useState<ControlAction | null>(null);
 
   if (!settingsOpen) return null;
 
   const applyPreset = (preset: GraphicsPreset) => {
-    if (preset === 'low') {
+    if (preset === 'custom') { updateSettings({ graphicsPreset: preset }); return; }
+    if (preset === 'low' || (preset === 'auto' && window.matchMedia('(pointer: coarse)').matches)) {
       updateSettings({
         graphicsPreset: preset,
         shadows: false,
@@ -92,7 +94,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h2 className="text-xl font-black tracking-wide text-white">SETTINGS</h2>
-            <p className="text-xs text-slate-400">Preferences saved automatically to your browser</p>
+            <p className="text-xs text-slate-400">{screen === 'playing' ? (sessionMode === 'practice' ? 'Practice paused' : 'Online match in progress') : 'Preferences saved on this device'}</p>
           </div>
           <button
             type="button"
@@ -176,8 +178,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 {(
                   [
                     ['shadows', 'Shadows'],
-                    ['bloom', 'Glow / Bloom'],
-                    ['antialiasing', 'Anti-Aliasing'],
+                    ['bloom', 'Pickup Glow'],
+                    ['antialiasing', 'Anti-Aliasing (on reload)'],
                     ['cameraShake', 'Camera Shake'],
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
@@ -210,6 +212,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
 
           {tab === 'controls' && (
             <>
+              <label className="flex items-center gap-3 text-sm font-bold"><input type="checkbox" checked={settings.mouseFire} onChange={e => updateSettings({ mouseFire: e.target.checked })} /> Fire with left mouse button</label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-xl bg-slate-800/60 p-3">
                   <div className="text-xs font-bold text-slate-300">INPUT DEVICE MODE</div>

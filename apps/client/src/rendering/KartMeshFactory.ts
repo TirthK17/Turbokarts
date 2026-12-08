@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { DRIVER_CATALOG, type KartLoadout, type KartStateSnapshot } from '@tka/shared';
 
 export interface KartVisualRig {
@@ -76,13 +78,13 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   const bodyMaterials: THREE.MeshStandardMaterial[] = [];
   const mainMat = new THREE.MeshStandardMaterial({
     color: loadout.bodyColor,
-    roughness: 0.35,
-    metalness: 0.2,
+    roughness: 0.42,
+    metalness: 0.04,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: loadout.accentColor,
     roughness: 0.3,
-    metalness: 0.35,
+    metalness: 0.08,
   });
   const darkMat = new THREE.MeshStandardMaterial({
     color: '#0f172a',
@@ -107,8 +109,8 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   const hullGeo = isCyber
     ? new THREE.BoxGeometry(1.55, 0.42, 2.35)
     : isBuggy
-    ? new THREE.BoxGeometry(1.38, 0.34, 2.2)
-    : new THREE.BoxGeometry(1.58, 0.44, 2.3);
+    ? new RoundedBoxGeometry(1.38, 0.34, 2.2, 2, 0.12)
+    : new RoundedBoxGeometry(1.58, 0.44, 2.3, 2, 0.16);
   const hullMesh = new THREE.Mesh(hullGeo, mainMat);
   hullMesh.position.set(0, 0.68, -0.05);
   hullMesh.castShadow = true;
@@ -118,7 +120,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   // Sloped front nose cone
   const noseGeo = isRocket
     ? new THREE.ConeGeometry(0.68, 1.1, 12)
-    : new THREE.BoxGeometry(1.26, 0.32, 0.92);
+    : new RoundedBoxGeometry(1.26, 0.32, 0.92, 2, 0.12);
   const noseMesh = new THREE.Mesh(noseGeo, mainMat);
   if (isRocket) {
     noseMesh.rotation.x = Math.PI / 2;
@@ -131,24 +133,46 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   bodyGroup.add(noseMesh);
 
   // Decal / racing stripe
-  const stripeGeo = new THREE.BoxGeometry(loadout.decal === 'stripes' ? 0.36 : 0.68, 0.04, 1.9);
-  const stripeMesh = new THREE.Mesh(stripeGeo, accentMat);
-  stripeMesh.position.set(0, 0.91, 0.08);
-  bodyGroup.add(stripeMesh);
+  const livery = new THREE.Group();
+  livery.position.set(0, 0.915, 0.12);
+  bodyGroup.add(livery);
+  if (loadout.decal === 'checker') {
+    for (let i = 0; i < 12; i++) {
+      const tile = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.02, 0.16), accentMat);
+      tile.position.set(((i % 3) - 1) * 0.4 + (Math.floor(i / 3) % 2) * 0.2 - 0.1, 0, Math.floor(i / 3) * 0.16);
+      livery.add(tile);
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      const mark = new THREE.Mesh(loadout.decal === 'flames'
+        ? new THREE.ConeGeometry(0.14, 0.85, 3) : new THREE.BoxGeometry(0.12, 0.035, 0.94), accentMat);
+      mark.position.set(side * 0.28, 0, 0.34);
+      if (loadout.decal === 'flames') { mark.rotation.x = -Math.PI / 2; mark.scale.z = 0.14; }
+      if (loadout.decal === 'bolts') mark.rotation.y = side * 0.32;
+      livery.add(mark);
+    }
+  }
+  if (loadout.chassis === 'nitro_beast' || loadout.chassis === 'desert_buggy') {
+    for (const side of [-1, 1]) {
+      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.27, 0.5), darkMat);
+      intake.position.set(side * 0.45, 1.02, 0.49);
+      bodyGroup.add(intake);
+    }
+  }
 
   // Side pods
   for (const sx of [-0.82, 0.82]) {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 1.35), accentMat);
+    const pod = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.3, 1.35, 2, 0.12), accentMat);
     pod.position.set(sx, 0.64, 0.05);
     pod.castShadow = true;
     bodyGroup.add(pod);
   }
 
   // Front & rear bumpers
-  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 0.24), darkMat);
+  const frontBumper = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.22, 0.24, 2, 0.09), darkMat);
   frontBumper.position.set(0, 0.48, 1.38);
   bodyGroup.add(frontBumper);
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.24, 0.24), darkMat);
+  const rearBumper = new THREE.Mesh(new RoundedBoxGeometry(1.88, 0.24, 0.24, 2, 0.09), darkMat);
   rearBumper.position.set(0, 0.49, -1.38);
   bodyGroup.add(rearBumper);
 
@@ -176,14 +200,26 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   }
 
   // Rear Wing / Accessory
-  if (loadout.accessory !== 'none') {
+  if (loadout.accessory === 'antenna_star') {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 1.2, 6), darkMat);
+    mast.position.set(-0.62, 1.45, -1.05);
+    bodyGroup.add(mast);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), accentMat);
+    star.position.set(-0.62, 2.12, -1.05);
+    bodyGroup.add(star);
+  } else if (loadout.accessory === 'halo_ring') {
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.045, 6, 20), accentMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.set(0, 2.35, -0.15);
+    bodyGroup.add(halo);
+  } else if (loadout.accessory === 'turbo_wing') {
     for (const px of [-0.58, 0.58]) {
       const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.45, 0.14), darkMat);
       strut.position.set(px, 1.04, -1.12);
       bodyGroup.add(strut);
     }
     const wing = new THREE.Mesh(
-      new THREE.BoxGeometry(loadout.accessory === 'turbo_wing' ? 1.85 : 1.45, 0.1, 0.42),
+      new THREE.BoxGeometry(1.85, 0.1, 0.42),
       accentMat
     );
     wing.position.set(0, 1.28, -1.12);
@@ -219,7 +255,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   }
 
   // Seat & Driver character
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.48, 0.72), darkMat);
+  const seat = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.48, 0.72, 2, 0.13), darkMat);
   seat.position.set(0, 0.95, -0.25);
   bodyGroup.add(seat);
 
@@ -231,7 +267,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   bodyGroup.add(torso);
 
   const head = new THREE.Mesh(
-    loadout.driver === 'astro_bot' ? new THREE.BoxGeometry(0.46, 0.44, 0.46) : new THREE.SphereGeometry(0.27, 14, 12),
+    loadout.driver === 'astro_bot' ? new RoundedBoxGeometry(0.52, 0.48, 0.48, 2, 0.1) : new THREE.SphereGeometry(0.31, 18, 14),
     driverMat
   );
   head.position.set(0, 1.72, -0.12);
@@ -239,12 +275,25 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   bodyGroup.add(head);
 
   const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.36, 0.14, 0.16),
-    new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.7 })
+    new RoundedBoxGeometry(0.42, 0.19, 0.16, 2, 0.06),
+    new THREE.MeshStandardMaterial({ color: '#20354e', roughness: 0.24, metalness: 0.15 })
   );
   visor.position.set(0, 1.73, 0.1);
   bodyGroup.add(visor);
 
+  const visorGlow = new THREE.MeshBasicMaterial({ color: '#f2ffff' });
+  for (const side of [-1, 1]) {
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), darkMat);
+    glove.position.set(side * 0.17, 1.22, 0.36);
+    bodyGroup.add(glove);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.24, 2, 6), driverMat);
+    arm.rotation.x = -1.0;
+    arm.position.set(side * 0.21, 1.29, 0.14);
+    bodyGroup.add(arm);
+    const eye = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.075, 0.02, 1, 0.009), visorGlow);
+    eye.position.set(side * 0.09, 1.75, 0.19);
+    bodyGroup.add(eye);
+  }
   // Ears / Horns / Crown per driver or helmet choice
   if (loadout.helmet === 'crown') {
     const crown = new THREE.Mesh(
@@ -270,7 +319,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
 
   // 4 Wheels
   const wheelRadius = isMonster ? 0.56 : 0.44;
-  const wheelWidth = isMonster ? 0.44 : 0.34;
+  const wheelWidth = isMonster || loadout.wheels === 'offroad' ? 0.46 : 0.34;
   const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
   const rimColor =
     loadout.wheels === 'gold_alloy'
@@ -297,10 +346,16 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   for (const [wx, wz, isFront] of wheelPositions) {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wheelRadius, wz);
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 16), tireMat);
-    tire.rotation.z = Math.PI / 2;
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 20), tireMat);
+    tire.geometry.rotateZ(Math.PI / 2);
     tire.castShadow = true;
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth + 0.03, 12), rimMat);
+    rim.geometry.rotateZ(Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(wheelWidth + 0.055, 0.06, wheelRadius * 0.94), accentMat);
+      spoke.rotation.x = i * Math.PI / 3;
+      rim.add(spoke);
+    }
     tire.add(rim);
     pivot.add(tire);
     root.add(pivot);
@@ -314,8 +369,9 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     new THREE.MeshBasicMaterial({
       color: '#34d399',
       transparent: true,
-      opacity: 0.26,
-      wireframe: true,
+      opacity: 0.12,
+      depthWrite: false,
+      side: THREE.FrontSide,
     })
   );
   shieldDome.position.set(0, 1.0, 0);
@@ -343,6 +399,35 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   frostAura.position.set(0, 0.9, 0);
   frostAura.visible = false;
   root.add(frostAura);
+
+  // Bake rigid, same-material body pieces once. Wheels, lights and emitters
+  // retain their independent transforms and materials.
+  bodyGroup.updateMatrixWorld(true);
+  const batches = new Map<THREE.Material, THREE.Mesh[]>();
+  const animated = new Set([...brakeLights, ...exhaustFlames]);
+  bodyGroup.traverse(node => {
+    if (!(node instanceof THREE.Mesh) || animated.has(node) || Array.isArray(node.material)) return;
+    const batch = batches.get(node.material) ?? [];
+    batch.push(node);
+    batches.set(node.material, batch);
+  });
+  for (const [material, meshes] of batches) {
+    if (meshes.length < 2) continue;
+    const pieces = meshes.map(mesh => {
+      const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      return geometry.applyMatrix4(mesh.matrixWorld);
+    });
+    const merged = mergeGeometries(pieces);
+    pieces.forEach(piece => piece.dispose());
+    if (!merged) continue;
+    const baked = new THREE.Mesh(merged, material);
+    baked.castShadow = baked.receiveShadow = true;
+    for (const mesh of meshes) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    bodyGroup.add(baked);
+  }
 
   // Overhead Nameplate + Health Bar
   const nameCanvas = document.createElement('canvas');
@@ -380,14 +465,16 @@ export function updateKartVisualRig(
   snap: KartStateSnapshot,
   isLocal: boolean,
   timeSec: number,
-  braking: boolean
+  braking: boolean,
+  reducedMotion = false
 ): void {
   rig.root.visible = snap.alive;
   if (!snap.alive) return;
 
   rig.root.position.set(snap.x, snap.y, snap.z);
   rig.root.rotation.set(0, snap.yaw, 0);
-  rig.bodyGroup.rotation.set(snap.pitch, 0, snap.roll);
+  const lean = reducedMotion ? 0 : snap.steerAngle * Math.min(1, snap.speed / 18) * 0.12;
+  rig.bodyGroup.rotation.set(snap.pitch + (braking && !reducedMotion ? 0.045 : 0), 0, snap.roll - lean);
 
   for (const pivot of rig.frontWheelPivots) {
     pivot.rotation.y = snap.steerAngle * 0.45;

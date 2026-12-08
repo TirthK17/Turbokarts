@@ -13,7 +13,9 @@ export type MapId =
   | 'neon_metro'
   | 'canyon_chaos'
   | 'cosmic_circuit'
-  | 'candy_kingdom';
+  | 'candy_kingdom'
+  | 'ember_island'
+  | 'alpine_rush';
 
 export const GAME_CONFIG = {
   gameName: 'Turbo Karts Arena',
@@ -116,6 +118,7 @@ export interface GameSettings {
   cameraHeight: number;
   cameraSmoothing: number;
   steeringSensitivity: number;
+  mouseFire: boolean;
   controlScheme: ControlScheme;
   touchLayout: 'dual_stick' | 'buttons';
   keyBindings: Record<ControlAction, string[]>;
@@ -147,6 +150,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraHeight: 4.4,
   cameraSmoothing: 1.0,
   steeringSensitivity: 1.0,
+  mouseFire: true,
   controlScheme: 'auto',
   touchLayout: 'dual_stick',
   keyBindings: { ...DEFAULT_KEY_BINDINGS },

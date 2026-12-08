@@ -1,6 +1,8 @@
 import { Client, type Room } from '@colyseus/sdk';
 import {
   GAME_CONFIG,
+  decodeFrame,
+  type MatchFrame,
   MAPS,
   WEAPONS,
   normalizeRoomCode,
@@ -13,7 +15,7 @@ import {
   type RoomDirectoryEntry,
   type WeaponId,
 } from '@tka/shared';
-import { ArenaSimulation, createKartEntity, sortLeaderboard, stepKartPhysics, type KartEntity, type SimInput } from '@tka/simulation';
+import { ArenaSimulation, createKartEntity, determineWinners, sortLeaderboard, stepKartPhysics, type KartEntity, type SimInput } from '@tka/simulation';
 import type { SoundEngine } from '../audio/SoundEngine.js';
 import type { ArenaRenderer } from '../rendering/ArenaRenderer.js';
 import { useGameStore } from '../stores/gameStore.js';
@@ -49,6 +51,7 @@ export class GameSessionController {
   private localSim: ArenaSimulation | null = null;
   private localId = 'local';
   private isSpectator = false;
+  private sessionRevision = 0;
   private sound: SoundEngine;
   private renderer: ArenaRenderer | null = null;
 
@@ -83,6 +86,10 @@ export class GameSessionController {
   }
 
   async refreshServerStatus(): Promise<void> {
+    if (!navigator.onLine) {
+      useGameStore.getState().setServerStatus({ reachable: false, onlinePlayers: 0, rooms: [] });
+      return;
+    }
     const { httpUrl } = resolveServerEndpoints();
     try {
       const [hRes, rRes] = await Promise.all([
@@ -118,8 +125,9 @@ export class GameSessionController {
     store.setLoading(true, 40, 'Building 3D Arena & AI Racers...');
 
     const sim = new ArenaSimulation({
-      roomId: 'offline_practice',
+      roomId: `practice_${Date.now()}`,
       roomCode: 'PRACTC',
+      seed: Math.floor(Math.random() * 0xffffffff),
       roomName: 'Offline Practice Arena',
       isPrivate: true,
       mapId: opts.mapId,
@@ -165,7 +173,7 @@ export class GameSessionController {
     const { httpUrl } = resolveServerEndpoints();
     useGameStore.getState().setLoading(true, 25, `Looking up room ${code}...`);
     try {
-      const res = await fetch(`${httpUrl}/api/rooms/resolve/${code}`);
+      const res = await fetch(`${httpUrl}/api/rooms/resolve/${code}${spectator ? '?spectator=1' : ''}`);
       const body = (await res.json()) as { room?: RoomDirectoryEntry; error?: string };
       if (!res.ok || !body.room) {
         useGameStore.getState().setLoading(false);
@@ -200,7 +208,10 @@ export class GameSessionController {
       spectator?: boolean;
     }
   ): Promise<void> {
-    await this.leaveSession();
+    const leaving = this.leaveSession();
+    const revision = this.sessionRevision;
+    await leaving;
+    if (revision !== this.sessionRevision) return;
     const store = useGameStore.getState();
     store.setLoading(true, 35, 'Connecting to Authoritative Arena Server...');
     const { wsUrl } = resolveServerEndpoints();
@@ -208,6 +219,7 @@ export class GameSessionController {
 
     const joinOptions = {
       name: store.profile.guestName,
+      frameV1: true,
       loadout: store.profile.loadout,
       playerId: store.profile.playerId,
       mapId: params.mapId ?? store.practiceConfig.mapId,
@@ -228,19 +240,10 @@ export class GameSessionController {
         room = await client.joinById(params.roomId!, joinOptions);
       }
 
-      this.room = room;
-      this.localId = room.sessionId;
-      this.isSpectator = Boolean(params.spectator);
-      this.resetTracking();
-      this.bindRoomHandlers(room);
-      room.send('request_sync');
-      try {
-        sessionStorage.setItem('tka.reconnectToken', room.reconnectionToken);
-      } catch {}
-
-      store.setSessionMode('online');
-      store.setLoading(false, 100, 'Connected');
+      if (revision !== this.sessionRevision) { await room.leave(); return; }
+      this.enterRoom(room, Boolean(params.spectator));
     } catch (err) {
+      if (revision !== this.sessionRevision) return;
       store.setLoading(false);
       const msg = err instanceof Error ? err.message : 'Unable to connect to multiplayer server.';
       store.setErrorModal({
@@ -252,16 +255,58 @@ export class GameSessionController {
     }
   }
 
+  async restoreSession(): Promise<boolean> {
+    let token: string | null;
+    try { token = sessionStorage.getItem('tka.reconnectToken'); } catch { return false; }
+    if (!token) return false;
+    const revision = ++this.sessionRevision;
+    const store = useGameStore.getState();
+    store.setLoading(true, 45, 'Rejoining your race…');
+    try {
+      const room = await new Client(resolveServerEndpoints().wsUrl).reconnect(token);
+      if (revision !== this.sessionRevision) { await room.leave(); return false; }
+      this.enterRoom(room, false);
+      return true;
+    } catch {
+      if (revision === this.sessionRevision) {
+        try { sessionStorage.removeItem('tka.reconnectToken'); } catch {}
+        store.setLoading(false);
+      }
+      return false;
+    }
+  }
+
+  private enterRoom(room: Room, spectator: boolean): void {
+    this.room = room;
+    this.localId = room.sessionId;
+    this.isSpectator = spectator;
+    this.resetTracking();
+    room.reconnection.minUptime = 0;
+    this.bindRoomHandlers(room);
+    useGameStore.getState().setSessionMode('online');
+    room.send('request_sync');
+  }
+
   private bindRoomHandlers(room: Room): void {
     room.onMessage('welcome', (msg: { sessionId: string; isSpectator: boolean; snapshot: MatchSnapshot }) => {
+      if (room !== this.room) return;
+      try { sessionStorage.setItem('tka.reconnectToken', room.reconnectionToken); } catch {}
+      useGameStore.getState().setLoading(false);
       this.localId = msg.sessionId;
+      this.seq = Math.max(this.seq, msg.snapshot.karts.find(k => k.id === msg.sessionId)?.lastAckSeq ?? 0);
       this.isSpectator = msg.isSpectator;
       this.pushSnapshot(msg.snapshot);
       const screen = msg.snapshot.phase === 'waiting' ? 'lobby' : 'playing';
       useGameStore.getState().setScreen(screen);
     });
 
+    room.onMessage('state_frame', (frame: MatchFrame) => {
+      const base = this.snapshotBuffer.at(-1)?.snapshot;
+      if (room === this.room && base) this.pushSnapshot(decodeFrame(base, frame));
+    });
+
     room.onMessage('state_snapshot', (snap: MatchSnapshot) => {
+      if (room !== this.room) return;
       this.pushSnapshot(snap);
       const store = useGameStore.getState();
       if (store.screen === 'lobby' && snap.phase !== 'waiting') {
@@ -296,15 +341,20 @@ export class GameSessionController {
       this.pingMs = Math.max(1, Math.round(performance.now() - msg.clientTime));
     });
 
-    room.onLeave((code) => {
-      if (code !== 1000 && useGameStore.getState().sessionMode === 'online') {
-        useGameStore.getState().setErrorModal({
-          title: 'Disconnected from Match',
-          message: 'Connection to the arena server was interrupted. Return to Menu or try Quick Match again.',
-        });
-        useGameStore.getState().setSessionMode('none');
-        useGameStore.getState().setScreen('menu');
-      }
+    room.onDrop(() => {
+      if (room === this.room) useGameStore.getState().setLoading(true, 45, 'Connection interrupted · rejoining…');
+    });
+    room.onReconnect(() => {
+      if (room === this.room) room.send('request_sync');
+    });
+    room.onLeave(() => {
+      if (room !== this.room) return;
+      this.room = null;
+      void this.leaveSession();
+      const store = useGameStore.getState();
+      store.setLoading(false);
+      store.setScreen('menu');
+      store.setErrorModal({ title: 'Session ended', message: 'Your seat has expired. Join a new room or play practice.' });
     });
   }
 
@@ -326,22 +376,7 @@ export class GameSessionController {
       }
       // Copy authoritative state & drop acked inputs
       this.pendingInputs = this.pendingInputs.filter((p) => p.seq > authLocal.lastAckSeq);
-      this.predictedKart.x = authLocal.x;
-      this.predictedKart.y = authLocal.y;
-      this.predictedKart.z = authLocal.z;
-      this.predictedKart.vx = authLocal.vx;
-      this.predictedKart.vy = authLocal.vy;
-      this.predictedKart.vz = authLocal.vz;
-      this.predictedKart.yaw = authLocal.yaw;
-      this.predictedKart.pitch = authLocal.pitch;
-      this.predictedKart.roll = authLocal.roll;
-      this.predictedKart.steerAngle = authLocal.steerAngle;
-      this.predictedKart.alive = authLocal.alive;
-      this.predictedKart.drifting = authLocal.drifting;
-      this.predictedKart.driftCharge = authLocal.driftCharge;
-      this.predictedKart.boosting = authLocal.boosting;
-      this.predictedKart.turboRushTimer = authLocal.turboRushTimer;
-      this.predictedKart.frostTimer = authLocal.frostTimer;
+      Object.assign(this.predictedKart, authLocal);
 
       // Replay unacknowledged local inputs at fixed 60 Hz step
       const map = MAPS[snap.mapId];
@@ -356,9 +391,10 @@ export class GameSessionController {
   private processSnapshotFeedback(snap: MatchSnapshot): void {
     const local = snap.karts.find((k) => k.id === this.localId);
     if (local) {
-      if (this.lastWeaponId === null && local.weaponId !== null) {
+      if (this.localSim && this.lastWeaponId === null && local.weaponId !== null) {
         this.triggerRoulette(local.weaponId);
       }
+      if (this.lastWeaponId && !local.weaponId) useGameStore.getState().updateHud({ bannerText: null });
       this.lastWeaponId = local.weaponId;
 
       if (local.damageTaken > this.lastDamageTaken) {
@@ -385,11 +421,12 @@ export class GameSessionController {
       this.lastPhase = snap.phase;
     }
 
-    if (snap.phase === 'results' && !this.recordedCurrentMatch && local) {
+    if (['finished', 'celebration', 'results'].includes(snap.phase) && !this.recordedCurrentMatch && local) {
       this.recordedCurrentMatch = true;
       const sorted = sortLeaderboard(snap.karts);
-      const rank = sorted.findIndex((k) => k.id === local.id) + 1 || snap.karts.length;
+      const rank = determineWinners(sorted).some(k => k.id === local.id) ? 1 : sorted.findIndex(k => k.id === local.id) + 1;
       useGameStore.getState().recordMatchResult({
+        matchId: `${snap.roomId}/${snap.round}`,
         mapId: snap.mapId,
         mode: this.localSim ? 'practice' : 'online',
         rank,
@@ -398,9 +435,9 @@ export class GameSessionController {
         deaths: local.deaths,
         assists: local.assists,
         boxesCollected: local.boxesCollected,
-        driftBoosts: 0,
+        driftBoosts: local.driftBoostsCount,
         bestStreak: local.bestStreak,
-        durationSec: GAME_CONFIG.matchDurationSec,
+        durationSec: this.localSim?.matchDurationSec ?? GAME_CONFIG.matchDurationSec,
       });
     }
 
@@ -410,14 +447,15 @@ export class GameSessionController {
 
   private triggerRoulette(weaponId: WeaponId): void {
     this.sound.playPickup();
-    if (this.rouletteTimer) clearTimeout(this.rouletteTimer);
+    if (this.rouletteTimer !== null) clearInterval(this.rouletteTimer);
     useGameStore.getState().updateHud({ rouletteWeapon: weaponId, rouletteSpinning: true });
     let ticks = 0;
-    const interval = window.setInterval(() => {
+    this.rouletteTimer = window.setInterval(() => {
       ticks++;
       this.sound.playRouletteTick();
       if (ticks >= 5) {
-        clearInterval(interval);
+        if (this.rouletteTimer !== null) clearInterval(this.rouletteTimer);
+        this.rouletteTimer = null;
         useGameStore.getState().updateHud({
           rouletteWeapon: weaponId,
           rouletteSpinning: false,
@@ -426,7 +464,6 @@ export class GameSessionController {
         });
       }
     }, 95);
-    this.rouletteTimer = window.setTimeout(() => clearInterval(interval), 600);
   }
 
   private syncHudFromSnapshot(snap: MatchSnapshot, force: boolean): void {
@@ -473,18 +510,24 @@ export class GameSessionController {
   }
 
   async leaveSession(): Promise<void> {
-    if (this.room) {
-      try {
-        await this.room.leave(true);
-      } catch {}
-      this.room = null;
-    }
+    this.sessionRevision++;
+    const room = this.room;
+    this.room = null;
+    try { sessionStorage.removeItem('tka.reconnectToken'); } catch {}
+    if (this.rouletteTimer !== null) clearInterval(this.rouletteTimer);
+    this.rouletteTimer = null;
+    const store = useGameStore.getState();
+    store.setSnapshot(null);
+    store.setScoreboardOpen(false);
+    store.setSettingsOpen(false);
+    store.updateHud({ rouletteWeapon: null, rouletteSpinning: false, bannerText: null });
     this.localSim = null;
     this.predictedKart = null;
     this.snapshotBuffer = [];
     this.pendingInputs = [];
     this.sound.updateKartAudio(false, 0, false, false);
-    useGameStore.getState().setSessionMode('none');
+    store.setSessionMode('none');
+    if (room) await room.leave().catch(() => {});
   }
 
   private resetTracking(): void {
@@ -588,12 +631,14 @@ export class GameSessionController {
     const pauseOffline = Boolean(this.localSim && store.settingsOpen);
 
     if (this.localSim) {
-      if (!pauseOffline) {
+      if (!pauseOffline && this.localSim.phase !== 'results') {
         this.localSim.setInput(this.localId, input);
         this.simAcc += Math.min(0.1, dt);
         while (this.simAcc >= GAME_CONFIG.simDt) {
           this.simAcc -= GAME_CONFIG.simDt;
-          const prevWeapon = this.localSim.ctx.karts.get(this.localId)?.weaponId;
+          const before = this.localSim.ctx.karts.get(this.localId);
+          const prevWeapon = before?.weaponId;
+          const shotsBefore = before?.shotsFired ?? 0;
           const { events } = this.localSim.step(GAME_CONFIG.simDt);
           const k = this.localSim.ctx.karts.get(this.localId);
           if (events.length > 0) {
@@ -604,13 +649,17 @@ export class GameSessionController {
               }
             }
           }
-          if (input.fire && prevWeapon) {
+          if (input.fire && prevWeapon && k && k.shotsFired > shotsBefore) {
             this.sound.playWeaponFire(prevWeapon, k, k);
           }
         }
       }
       const snap = this.localSim.getSnapshot(0);
-      this.processSnapshotFeedback(snap);
+      this.hudSyncAcc += dt;
+      if (this.hudSyncAcc >= 0.05 || this.lastPhase !== snap.phase) {
+        this.hudSyncAcc = 0;
+        this.processSnapshotFeedback(snap);
+      }
       const local = snap.karts.find((k) => k.id === this.localId);
       this.sound.updateKartAudio(
         Boolean(local?.alive && snap.phase === 'active' && !pauseOffline),
@@ -623,7 +672,7 @@ export class GameSessionController {
     }
 
     // Online Mode
-    if (this.room) {
+    if (this.room && !this.room.reconnection.isReconnecting) {
       const snapNow = store.latestSnapshot;
       if (!this.isSpectator && snapNow?.phase === 'active') {
         this.simAcc += Math.min(0.1, dt);
@@ -674,11 +723,7 @@ export class GameSessionController {
           Boolean(local?.drifting)
         );
         renderer.renderMatch(renderSnap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
-        this.hudSyncAcc += dt;
-        if (this.hudSyncAcc >= 0.06) {
-          this.hudSyncAcc = 0;
-          this.syncHudFromSnapshot(renderSnap, false);
-        }
+
       }
       return renderSnap;
     }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { GAME_CONFIG, MAP_LIST } from '@tka/shared';
 import { ArenaSimulation, createKartEntity, stepKartPhysics } from '@tka/simulation';
 
-describe('All 5 Maps Integrity & Latency Reconciliation', () => {
+describe('All Maps Integrity & Latency Reconciliation', () => {
   test('every map defines >= 24 mystery boxes, >= 30 valid spawn points, and connected waypoints', () => {
     for (const map of MAP_LIST) {
       expect(map.mysteryBoxes.length).toBeGreaterThanOrEqual(24);
@@ -15,6 +15,17 @@ describe('All 5 Maps Integrity & Latency Reconciliation', () => {
       for (const wp of map.waypoints) {
         expect(wp.neighbors.length).toBeGreaterThan(0);
       }
+      const reached = new Set<number>();
+      const pending = [map.waypoints[0]!.id];
+      while (pending.length) {
+        const id = pending.pop()!;
+        if (reached.has(id)) continue;
+        reached.add(id);
+        const node = map.waypoints.find(wp => wp.id === id);
+        expect(node, `${map.id} waypoint ${id}`).toBeDefined();
+        pending.push(...node!.neighbors);
+      }
+      expect(reached.size, `${map.id} connected navigation`).toBe(map.waypoints.length);
     }
   });
 

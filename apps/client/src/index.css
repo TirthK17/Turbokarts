@@ -54,3 +54,70 @@ body,
 .confetti-piece {
   animation: confetti-fall 2.8s linear infinite;
 }
+/* Start line and race broadcast graphics */
+:root { font-family: "Barlow", "Segoe UI", system-ui, sans-serif; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .65; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #ffcf51; outline-offset: 3px;
+}
+.starting-grid {
+  padding: max(1rem,var(--safe-top)) max(4vw,var(--safe-right)) max(1rem,var(--safe-bottom)) max(4vw,var(--safe-left));
+  background: linear-gradient(90deg, #0a1023 0%, #0a1023ed 21%, #10192eb8 40%, transparent 72%),
+    linear-gradient(0deg, #07101bd9, transparent 15%);
+}
+.starting-grid header { padding-bottom: .75rem; border-bottom: 1px solid #ffffff25; }
+.starting-grid main { position: relative; isolation: isolate; }
+.race-kicker, .finish-flag small {
+  color: #ffe276; font-size: .7rem; font-weight: 900; letter-spacing: .19em;
+}
+.race-kicker::before { content: ""; display: inline-block; width: 2.6rem; height: .55rem; margin-right: .7rem;
+  background: repeating-linear-gradient(110deg, #ffbb30 0 5px, transparent 5px 8px); }
+.race-kicker span { color: #ffffff60; }
+.race-title {
+  margin: .65rem 0 .25rem; font: italic 1000 clamp(3rem, min(9vw,12vh), 7rem)/.79 "Arial Black", "Segoe UI", sans-serif;
+  letter-spacing: -.085em; color: #fff9e9; transform: skewX(-5deg); text-shadow: .045em .045em #162a4e;
+}
+.race-title em { color: #ffbc32; }
+.race-title { position: relative; width: fit-content; padding-right: .32em; }
+.race-title span { display: inline-block; font-size: .25em; line-height: 1; letter-spacing: .19em;
+  position: absolute; right: -.3em; bottom: .08em; writing-mode: vertical-rl; padding: .25em; color: #0a1327; background: #dafffa; text-shadow: none; }
+.starting-grid #btn-quick-match {
+  background: #ffbc32; color: #111728; border: 0; border-radius: 0; font-size: 1.08rem;
+  font-style: italic; letter-spacing: .05em; padding: .8rem 1.25rem;
+  clip-path: polygon(.7rem 0,100% 0,100% calc(100% - .7rem),calc(100% - .7rem) 100%,0 100%,0 .7rem);
+}
+.starting-grid #btn-quick-match:hover { background: #ffdc75; }
+.starting-grid #btn-quick-match:focus-visible { box-shadow: inset 0 0 0 4px #fff; }
+.starting-grid main button { border-radius: .25rem; }
+.starting-grid footer { border-top: 1px solid #ffffff25; padding-top: .65rem; }
+.race-results, .pit-lobby { border-radius: .6rem; border-top: .35rem solid #ffbc32; }
+.finish-flag { position: fixed; inset: 10% 0 auto; z-index: 36; pointer-events: none; text-align: center; }
+.finish-flag small, .finish-flag strong { display: table; margin: auto; transform: skewX(-7deg); }
+.finish-flag small { color: #111728; background: #ffbc32; padding: .3rem 1rem; }
+.finish-flag strong { font-size: clamp(1.8rem,5vw,4rem); font-weight: 950; font-style: italic; color: white;
+  line-height: 1.05; background: #0a1023ed; padding: .35rem 1.25rem .65rem; }
+.race-results h2 { overflow-wrap: anywhere; }
+.starting-grid .fixed.inset-0 > div { max-height: 94dvh; overflow-y: auto; }
+@media (max-width: 600px) {
+  .starting-grid { background: linear-gradient(0deg,#070e20 1%,#0a1023df 36%,#0a102315 74%,#0a102398); }
+  .starting-grid main { margin-top: auto; margin-bottom: 0; }
+  .starting-grid footer > div:last-child { display: none; }
+  .starting-grid header { gap: .4rem; }
+  .race-title { font-size: clamp(2.8rem,12vw,4rem); }
+  .race-title br { display: none; }
+  .race-title em { margin-left: .1em; }
+  .race-title span { position: static; writing-mode: horizontal-tb; display: block; width: fit-content; margin: .35em 0 0; }
+}
+@media (max-height: 520px) and (min-width: 600px) {
+  .race-title { font-size: 2.7rem; }
+  .race-title br { display: none; }
+  .race-title em { margin-left: .1em; }
+  .starting-grid main { padding: .5rem 0; }
+  .starting-grid main > div { margin-top: .5rem; }
+  .starting-grid footer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confetti-piece { animation: none; }
+  button { transition: none; }
+}

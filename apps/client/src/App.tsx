@@ -72,6 +72,8 @@ export function App() {
     const sound = soundRef.current!;
     if (!canvas) return;
 
+    inputManager.bindWindowEvents();
+    let mounted = true;
     const unlockAudio = () => sound.unlock();
     window.addEventListener('pointerdown', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
@@ -93,11 +95,19 @@ export function App() {
     }
 
     // Check server status & URL invitation ?join=CODE
-    void controller.refreshServerStatus().then(() => {
-      const params = new URLSearchParams(window.location.search);
-      const joinCode = params.get('join');
-      if (joinCode) {
-        void controller.joinByCode(joinCode);
+    void controller.refreshServerStatus();
+    queueMicrotask(async () => {
+      if (!mounted) return;
+      const url = new URL(window.location.href);
+      const code = url.searchParams.get('join');
+      if (code) {
+        await controller.joinByCode(code);
+        if (mounted && useGameStore.getState().sessionMode === 'online') {
+          url.searchParams.delete('join');
+          window.history.replaceState(null, '', url);
+        }
+      } else {
+        await controller.restoreSession();
       }
     });
 
@@ -110,7 +120,7 @@ export function App() {
     let raf = 0;
     let lastMs = performance.now();
     const tick = (nowMs: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      const dt = Math.max(0.001, (nowMs - lastMs) / 1000);
       lastMs = nowMs;
 
       const renderer = rendererRef.current;
@@ -134,8 +144,11 @@ export function App() {
           sessionMode: s.sessionMode,
           phase: s.hud.phase,
           localId: s.hud.localId,
+          timeRemainingSec: s.hud.timeRemainingSec,
+          roomCode: s.hud.roomCode,
           localKart: s.hud.localKart,
           mapBounds: MAPS[s.hud.mapId].halfX,
+          mapId: s.hud.mapId,
           kartsCount: s.latestSnapshot?.karts.length ?? 0,
           boxesCount: s.latestSnapshot?.boxes.length ?? 0,
         };
@@ -143,6 +156,7 @@ export function App() {
     };
 
     return () => {
+      mounted = false;
       cancelAnimationFrame(raf);
       clearInterval(statusPoll);
       window.removeEventListener('pointerdown', unlockAudio);
@@ -205,7 +219,6 @@ export function App() {
         <GameHud
           inputManager={inputRef.current}
           onPlayAgain={handlePlayAgain}
-          onReturnLobby={() => setScreen('lobby')}
           onReturnMenu={handleLeaveToMenu}
           onToggleFullscreen={toggleFullscreen}
         />
@@ -241,7 +254,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setErrorModal(null);
-                  setScreen('menu');
+                  handleLeaveToMenu();
                 }}
                 className="rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950"
               >

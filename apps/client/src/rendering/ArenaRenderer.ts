@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   DEFAULT_LOADOUT,
+  GAME_CONFIG,
+  PHYSICS_CONFIG,
   MAPS,
   WEAPONS,
   type ExplosionEvent,
@@ -10,10 +12,13 @@ import {
   type MapId,
   type MatchSnapshot,
 } from '@tka/shared';
+import { determineWinners, sortLeaderboard } from '@tka/simulation';
 import type { CameraMode } from '../stores/gameStore.js';
 import { buildKartVisualRig, disposeKartVisualRig, updateKartVisualRig, type KartVisualRig } from './KartMeshFactory.js';
 import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './MapMeshBuilder.js';
 import { ParticleSystem } from './ParticleSystem.js';
+import { buildShowroom } from './Showroom.js';
+import { KartGroundEffects } from './KartGroundEffects.js';
 
 interface ShockRingVisual {
   mesh: THREE.Mesh;
@@ -29,21 +34,29 @@ export class ArenaRenderer {
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly particles: ParticleSystem;
+  private readonly groundEffects = new KartGroundEffects();
 
   private builtMap: BuiltMapScene | null = null;
   private currentMapId: MapId | null = null;
   private kartRigs = new Map<string, KartVisualRig>();
-  private boxMeshes = new Map<number, THREE.Group>();
+  private boxCubes: THREE.InstancedMesh;
+  private boxRings: THREE.InstancedMesh;
+  private boxTransform = new THREE.Object3D();
   private projectileMeshes = new Map<string, THREE.Mesh>();
   private shockRings: ShockRingVisual[] = [];
   private mysteryBoxTex: THREE.CanvasTexture;
 
+  private showroom = buildShowroom();
   private showcaseKart: KartVisualRig | null = null;
   private showcaseAngle = 0.5;
   private cameraEye = new THREE.Vector3(0, 8, -14);
   private cameraTarget = new THREE.Vector3(0, 1.5, 0);
   private shakeIntensity = 0;
   private settings: GameSettings;
+  private handleContextLost = (event: Event) => {
+    event.preventDefault();
+    this.onContextLost?.();
+  };
   private onContextLost?: () => void;
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, onContextLost?: () => void) {
@@ -62,23 +75,22 @@ export class ArenaRenderer {
 
     this.renderer.shadowMap.enabled = settings.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
 
-    canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.onContextLost?.();
-    });
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
 
     this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.2, 420);
 
-    this.hemiLight = new THREE.HemisphereLight('#bae6fd', '#334155', 0.9);
+    this.hemiLight = new THREE.HemisphereLight('#def2ff', '#bdc8dc', 2.4);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff7ed', 1.45);
+    this.sunLight = new THREE.DirectionalLight('#fff7ed', 2.5);
     this.sunLight.position.set(45, 72, 35);
     this.sunLight.castShadow = settings.shadows;
     this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.00015;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 210;
     const d = 78;
@@ -87,15 +99,29 @@ export class ArenaRenderer {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.scene.add(this.sunLight);
+    this.scene.add(this.groundEffects.group);
 
     this.particles = new ParticleSystem(this.scene);
     this.mysteryBoxTex = createMysteryBoxTexture();
+    const capacity = Math.max(...Object.values(MAPS).map(map => map.mysteryBoxes.length));
+    this.boxCubes = new THREE.InstancedMesh(new THREE.BoxGeometry(1.55, 1.55, 1.55),
+      new THREE.MeshStandardMaterial({ map: this.mysteryBoxTex, roughness: 0.3 }), capacity);
+    this.boxRings = new THREE.InstancedMesh(new THREE.RingGeometry(0.95, 1.28, 20),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.65 }), capacity);
+    this.boxCubes.castShadow = true;
+    for (const mesh of [this.boxCubes, this.boxRings]) {
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+    }
 
+    this.scene.add(this.showroom);
+    this.scene.background = new THREE.Color('#162940');
     this.applySettings(settings);
-    this.loadMap('tropical_turbo_bay');
   }
 
   applySettings(settings: GameSettings): void {
+    const rebuildMap = this.settings.environmentDetail !== settings.environmentDetail;
     this.settings = settings;
     const dprCap =
       settings.graphicsPreset === 'low'
@@ -107,6 +133,11 @@ export class ArenaRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * scale);
     this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
+    if (rebuildMap && this.currentMapId) {
+      const mapId = this.currentMapId;
+      this.currentMapId = null;
+      this.loadMap(mapId);
+    }
     this.camera.fov = settings.fov;
     this.camera.updateProjectionMatrix();
   }
@@ -117,8 +148,7 @@ export class ArenaRenderer {
       this.scene.remove(this.builtMap.group);
       this.builtMap.dispose();
     }
-    for (const box of this.boxMeshes.values()) this.scene.remove(box);
-    this.boxMeshes.clear();
+
 
     const map = MAPS[mapId];
     this.currentMapId = mapId;
@@ -129,32 +159,7 @@ export class ArenaRenderer {
     this.builtMap = buildMapGroup(map, this.settings.environmentDetail);
     this.scene.add(this.builtMap.group);
 
-    // Create 3D Mystery Boxes
-    const boxMat = new THREE.MeshStandardMaterial({
-      map: this.mysteryBoxTex,
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.35,
-      roughness: 0.25,
-    });
-    const boxGeo = new THREE.BoxGeometry(1.55, 1.55, 1.55);
-    const ringMat = new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.65 });
-    const ringGeo = new THREE.RingGeometry(0.95, 1.28, 20);
 
-    for (const b of map.mysteryBoxes) {
-      const g = new THREE.Group();
-      g.position.set(b.x, b.y, b.z);
-      const cube = new THREE.Mesh(boxGeo, boxMat);
-      cube.castShadow = true;
-      g.add(cube);
-
-      const glow = new THREE.Mesh(ringGeo, ringMat);
-      glow.rotation.x = -Math.PI / 2;
-      glow.position.y = -0.9;
-      g.add(glow);
-
-      this.scene.add(g);
-      this.boxMeshes.set(b.id, g);
-    }
   }
 
   triggerEvents(events: ExplosionEvent[], map: MapDefinition): void {
@@ -195,11 +200,16 @@ export class ArenaRenderer {
 
   renderShowcase(loadout: KartLoadout, playerName: string, timeSec: number, dt: number, isGarage: boolean): void {
     this.resizeIfNeeded();
-    this.loadMap('tropical_turbo_bay');
+    if (this.builtMap) this.builtMap.group.visible = false;
+    this.showroom.visible = true;
+    this.groundEffects.group.visible = false;
+    this.scene.fog = null;
+    this.sunLight.color.set('#ffead0');
+    this.hemiLight.color.set('#def2ff');
 
     // Hide arena karts, mystery boxes & projectiles during menu showcase
     for (const rig of this.kartRigs.values()) rig.root.visible = false;
-    for (const b of this.boxMeshes.values()) b.visible = false;
+    this.boxCubes.visible = this.boxRings.visible = false;
     for (const p of this.projectileMeshes.values()) p.visible = false;
 
     const key = JSON.stringify(loadout) + '|' + playerName;
@@ -215,11 +225,13 @@ export class ArenaRenderer {
 
     this.showcaseKart.root.visible = true;
     this.showcaseKart.nameSprite.visible = false;
-    this.showcaseKart.root.position.set(1.3, 4.25, 4.5);
-    this.showcaseKart.root.rotation.set(0, this.showcaseAngle + (isGarage ? 2.6 : 2.5 + timeSec * 0.45), 0);
+    const focalX = this.camera.aspect > 1.1 ? 2.1 : 0.2;
+    this.showcaseKart.root.position.set(focalX, 4.25, 4.5);
+    this.showroom.position.copy(this.showcaseKart.root.position);
+    this.showcaseKart.root.rotation.set(0, this.showcaseAngle + (isGarage || this.settings.reducedMotion ? 0.3 : Math.sin(timeSec * 0.27) * 0.45), 0);
     for (const w of this.showcaseKart.wheels) w.rotation.x += dt * 3.5;
 
-    const camDist = isGarage ? 5.2 : 6.0;
+    const camDist = this.camera.aspect < 1 ? 6.2 : 4.9;
     const camX = isGarage ? -0.3 : -0.6;
     this.camera.position.set(camX, 6.35, 4.5 + camDist);
     this.camera.lookAt(camX + 0.5, 5.05, 4.5);
@@ -236,20 +248,39 @@ export class ArenaRenderer {
     braking: boolean
   ): void {
     this.resizeIfNeeded();
-    this.loadMap(snapshot.mapId);
-    if (this.showcaseKart) this.showcaseKart.root.visible = false;
-
-    // 1. Animate Mystery Boxes
-    for (const b of snapshot.boxes) {
-      const meshGroup = this.boxMeshes.get(b.id);
-      if (!meshGroup) continue;
-      meshGroup.visible = b.active;
-      if (b.active) {
-        meshGroup.position.y = b.y + Math.sin(timeSec * 3.2 + b.id) * 0.24;
-        meshGroup.children[0]!.rotation.y = timeSec * 1.8 + b.id * 0.3;
-        meshGroup.children[0]!.rotation.x = Math.sin(timeSec * 1.4 + b.id) * 0.15;
+    if (this.showroom.visible) {
+      this.showroom.visible = false;
+      if (this.builtMap) {
+        this.builtMap.group.visible = true;
+        const map = MAPS[snapshot.mapId];
+        this.scene.fog = new THREE.Fog(map.fogColor, 95, 270);
+        this.sunLight.color.set(map.sunColor);
+        this.hemiLight.color.set(map.ambientColor);
       }
     }
+    this.loadMap(snapshot.mapId);
+    this.groundEffects.group.visible = true;
+    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.settings.particles !== 'low');
+    if (this.showcaseKart) this.showcaseKart.root.visible = false;
+
+    let visible = 0;
+    for (const box of snapshot.boxes) {
+      if (!box.active) continue;
+      const transform = this.boxTransform;
+      const y = box.y + Math.sin(timeSec * 3.2 + box.id) * 0.24;
+      transform.position.set(box.x, y, box.z);
+      transform.rotation.set(Math.sin(timeSec * 1.4 + box.id) * 0.15, timeSec * 1.8 + box.id * 0.3, 0);
+      transform.updateMatrix();
+      this.boxCubes.setMatrixAt(visible, transform.matrix);
+      transform.position.y -= 0.9;
+      transform.rotation.set(-Math.PI / 2, 0, 0);
+      transform.updateMatrix();
+      this.boxRings.setMatrixAt(visible++, transform.matrix);
+    }
+    this.boxCubes.visible = true;
+    this.boxRings.visible = this.settings.bloom;
+    this.boxCubes.count = this.boxRings.count = visible;
+    this.boxCubes.instanceMatrix.needsUpdate = this.boxRings.instanceMatrix.needsUpdate = true;
 
     // 2. Sync Kart Rigs
     const seenKarts = new Set<string>();
@@ -271,7 +302,7 @@ export class ArenaRenderer {
       }
       // Hide local player's overhead nameplate so center screen stays clear; show for all opponents
       rig.nameSprite.visible = ks.id !== localId;
-      updateKartVisualRig(rig, ks, ks.id === localId, timeSec, ks.id === localId && braking);
+      updateKartVisualRig(rig, ks, ks.id === localId, timeSec, ks.id === localId && braking, this.settings.reducedMotion);
 
       // Drift smoke & boost trails
       if (ks.alive && this.settings.particles !== 'low') {
@@ -285,7 +316,8 @@ export class ArenaRenderer {
             (Math.random() - 0.5) * 2,
             1.4,
             (Math.random() - 0.5) * 2,
-            ks.driftCharge > 1.2 ? '#fb923c' : '#cbd5e1',
+            ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier2 ? '#ffac45' :
+              ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier1 ? '#67e8ff' : '#e0e9ef',
             0.42,
             0.38,
             2
@@ -361,7 +393,26 @@ export class ArenaRenderer {
 
     // 4. Third-Person Chase Camera
     const targetKart = localKartSnap ?? snapshot.karts[0] ?? null;
-    if (targetKart) {
+    if (snapshot.phase === 'celebration' || snapshot.phase === 'results') {
+      const winners = determineWinners(sortLeaderboard(snapshot.karts));
+      const winner = winners.find(k => k.id === localId) ?? winners[0];
+      const rig = winner && this.kartRigs.get(winner.id);
+      if (winner && rig) {
+        const t = GAME_CONFIG.celebrationSec - snapshot.phaseTimerSec;
+        const motion = snapshot.phase === 'celebration' && !this.settings.reducedMotion;
+        rig.root.visible = true;
+        rig.root.rotation.y = winner.yaw + (motion && winner.loadout.victoryPose === 'spin_jump' ? t * 3 : 0);
+        if (motion) {
+          const wave = Math.sin(t * 6);
+          rig.root.position.y += Math.abs(wave) * 0.38;
+          rig.bodyGroup.rotation.z = winner.loadout.victoryPose === 'confetti_wave' ? wave * 0.32 : 0;
+          rig.bodyGroup.rotation.x = winner.loadout.victoryPose === 'fist_pump' ? -Math.abs(wave) * 0.42 : 0;
+        }
+        const angle = winner.yaw + 0.65;
+        this.camera.position.set(winner.x + Math.sin(angle) * 5, winner.y + 2.4, winner.z + Math.cos(angle) * 5);
+        this.camera.lookAt(winner.x, winner.y + 1, winner.z);
+      }
+    } else if (targetKart) {
       this.updateChaseCamera(targetKart, MAPS[snapshot.mapId], cameraMode, dt);
     }
 
@@ -433,7 +484,8 @@ export class ArenaRenderer {
         bt.offset.y = -(timeSec * 1.8) % 1;
       }
       if (this.builtMap.waterMesh && this.settings.waterQuality === 'high') {
-        this.builtMap.waterMesh.position.y = -0.65 + Math.sin(timeSec * 1.4) * 0.08;
+        this.builtMap.waterMesh.position.y = (this.builtMap.waterMesh.userData.baseY as number) +
+          (this.settings.reducedMotion ? 0 : Math.sin(timeSec * 1.4) * 0.08);
       }
     }
     for (let i = this.shockRings.length - 1; i >= 0; i--) {
@@ -473,7 +525,23 @@ export class ArenaRenderer {
       p.geometry.dispose();
       (p.material as THREE.Material).dispose();
     }
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    for (const mesh of [this.boxCubes, this.boxRings]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      mesh.dispose();
+    }
+    for (const { mesh } of this.shockRings) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.showroom.traverse(node => {
+      if (node instanceof THREE.InstancedMesh) node.dispose();
+      if (node instanceof THREE.Mesh) { node.geometry.dispose(); node.material.dispose(); }
+    });
+    this.sunLight.shadow.dispose();
     this.particles.dispose();
+    this.groundEffects.dispose();
     this.mysteryBoxTex.dispose();
     this.renderer.dispose();
   }

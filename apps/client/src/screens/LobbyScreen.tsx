@@ -12,6 +12,7 @@ export function LobbyScreen({ controller }: Props) {
   const snap = useGameStore((s) => s.latestSnapshot);
   const setScreen = useGameStore((s) => s.setScreen);
   const [copied, setCopied] = useState(false);
+  const [manualInvite, setManualInvite] = useState(false);
 
   if (!snap) return null;
 
@@ -25,12 +26,12 @@ export function LobbyScreen({ controller }: Props) {
       await navigator.clipboard.writeText(inviteUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {}
+    } catch { setManualInvite(true); }
   };
 
   return (
     <div className="pointer-events-auto relative z-20 flex h-full w-full items-center justify-center bg-slate-950/75 p-4 backdrop-blur-md">
-      <div className="flex max-h-[90dvh] w-full max-w-4xl flex-col rounded-3xl border border-cyan-400/35 bg-slate-900/95 p-5 sm:p-7 shadow-2xl">
+      <div className="pit-lobby flex max-h-[94dvh] w-full max-w-4xl flex-col rounded-3xl border border-cyan-400/35 bg-slate-900/95 p-5 sm:p-7 shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div>
@@ -59,6 +60,7 @@ export function LobbyScreen({ controller }: Props) {
           </div>
         </div>
 
+        {manualInvite && <input aria-label="Room invitation link" readOnly value={inviteUrl} onFocus={e => e.target.select()} className="my-2 rounded bg-slate-950 p-2 text-sm" />}
         {/* Body */}
         <div className="mt-4 grid flex-1 grid-cols-1 gap-4 overflow-y-auto tka-scroll md:grid-cols-3">
           {/* Player Roster */}
@@ -148,7 +150,7 @@ export function LobbyScreen({ controller }: Props) {
                     }
                     className="flex-1 rounded-lg bg-slate-800 py-2 text-cyan-300 hover:bg-slate-700"
                   >
-                    FILL 6 BOTS
+                    FILL GRID TO 6
                   </button>
                   <button
                     type="button"

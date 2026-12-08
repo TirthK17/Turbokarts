@@ -4,18 +4,32 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
-import { Server, WebSocketTransport } from 'colyseus';
+import { Server, WebSocketTransport, matchMaker } from 'colyseus';
 import { GAME_CONFIG, normalizeRoomCode } from '@tka/shared';
 import { KartArenaRoom } from './rooms/KartArenaRoom.js';
 import { roomDirectory } from './matchmaking/roomDirectory.js';
 
 const PORT = Number(process.env.PORT ?? 2567);
 const HOST = process.env.HOST ?? '0.0.0.0';
-const CORS_ORIGIN = process.env.CORS_ORIGIN ?? '*';
+const CORS_ORIGIN = process.env.CORS_ORIGIN ?? (process.env.NODE_ENV === 'production' ? '' : '*');
 
-export async function createGameServer(port = PORT, host = HOST) {
+function allowedOrigin(origin: string, host?: string): boolean {
+  if (CORS_ORIGIN) return CORS_ORIGIN === '*' || CORS_ORIGIN === origin;
+  try { return new URL(origin).host === host; } catch { return false; }
+}
+
+export async function createGameServer(port = PORT, host = HOST, timing: {
+  matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number;
+} = {}) {
+  class ConfiguredRoom extends KartArenaRoom {
+    protected override timing = timing;
+  }
+  matchMaker.controller.getCorsHeaders = headers => {
+    const origin = headers.get('origin') ?? '';
+    return { 'Access-Control-Allow-Origin': allowedOrigin(origin, headers.get('host') ?? undefined) ? origin || '*' : 'null' };
+  };
   const app = express();
-  app.use(cors({ origin: CORS_ORIGIN }));
+  app.use(cors((req, callback) => callback(null, { origin: allowedOrigin(req.headers.origin ?? '', req.headers.host) })));
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -47,7 +61,7 @@ export async function createGameServer(port = PORT, host = HOST) {
       res.status(404).json({ error: `No active room found with code ${code}.` });
       return;
     }
-    if (info.players >= info.maxPlayers) {
+    if (info.players >= info.maxPlayers && req.query.spectator !== '1') {
       res.status(409).json({ error: 'Room is full (20/20 active players).' });
       return;
     }
@@ -72,6 +86,7 @@ export async function createGameServer(port = PORT, host = HOST) {
   const gameServer = new Server({
     transport: new WebSocketTransport({
       server: httpServer,
+      verifyClient: ({ origin, req }: { origin?: string; req: http.IncomingMessage }) => !origin || allowedOrigin(origin, req.headers.host),
       pingInterval: 5000,
       pingMaxRetries: 3,
       maxPayload: 64 * 1024,
@@ -80,8 +95,8 @@ export async function createGameServer(port = PORT, host = HOST) {
     gracefullyShutdown: false,
   });
 
-  gameServer.define('arena_public', KartArenaRoom).filterBy(['mapId']);
-  gameServer.define('arena_private', KartArenaRoom);
+  gameServer.define('arena_public', ConfiguredRoom).filterBy(['mapId']);
+  gameServer.define('arena_private', ConfiguredRoom);
 
   await gameServer.listen(port, host);
   return { app, httpServer, gameServer, port, host };
@@ -90,11 +105,11 @@ export async function createGameServer(port = PORT, host = HOST) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   createGameServer()
-    .then(({ host, port }) => {
+    .then(({ host, port, gameServer }) => {
       console.log(`[Turbo Karts Arena] Authoritative server listening on http://${host}:${port}`);
       const shutdown = async () => {
         console.log('[Turbo Karts Arena] Shutting down server gracefully...');
-        process.exit(0);
+        await gameServer.gracefullyShutdown(false);
       };
       process.on('SIGINT', () => void shutdown());
       process.on('SIGTERM', () => void shutdown());

@@ -155,6 +155,7 @@ export interface StoreState {
   updateHud: (patch: Partial<HudState>) => void;
   setSnapshot: (snap: MatchSnapshot | null) => void;
   recordMatchResult: (params: {
+    matchId: string;
     mapId: MapId;
     mode: 'online' | 'practice';
     rank: number;
@@ -293,6 +294,7 @@ export const useGameStore = create<StoreState>((set) => ({
 
   recordMatchResult: (params) =>
     set((s) => {
+      if (s.profile.history.some(entry => entry.matchId === params.matchId)) return s;
       const p = { ...s.profile };
       const xpGain = params.kills * 45 + params.assists * 20 + (params.rank === 1 ? 150 : 40);
       const coinGain = params.kills * 15 + (params.rank === 1 ? 100 : 25);
@@ -339,6 +341,7 @@ export const useGameStore = create<StoreState>((set) => ({
       p.history = [
         {
           timestamp: Date.now(),
+          matchId: params.matchId,
           mapId: params.mapId,
           mode: params.mode,
           rank: params.rank,

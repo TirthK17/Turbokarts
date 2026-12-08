@@ -1,6 +1,7 @@
 import { ACHIEVEMENTS, MAP_LIST, WEAPON_LIST, computeLevelFromXp } from '@tka/shared';
 import type { GameSessionController } from '../networking/GameSessionController.js';
 import { useGameStore } from '../stores/gameStore.js';
+import { ArenaPreview } from '../components/ArenaPreview.js';
 
 export function MapsScreen({ controller }: { controller: GameSessionController }) {
   const setScreen = useGameStore((s) => s.setScreen);
@@ -11,7 +12,7 @@ export function MapsScreen({ controller }: { controller: GameSessionController }
     <div className="pointer-events-auto relative z-10 flex h-full w-full flex-col bg-slate-950/80 p-4 sm:p-8 backdrop-blur-md">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-xs font-black tracking-widest text-cyan-400">5 PLAYABLE 3D ARENAS</div>
+          <div className="text-xs font-black tracking-widest text-cyan-400">{MAP_LIST.length} PLAYABLE 3D ARENAS</div>
           <h2 className="text-3xl font-black italic text-white">ARENA MAPS</h2>
         </div>
         <button
@@ -27,20 +28,18 @@ export function MapsScreen({ controller }: { controller: GameSessionController }
         {MAP_LIST.map((m) => (
           <div
             key={m.id}
+            data-map-id={m.id}
             className="flex flex-col justify-between rounded-2xl border border-white/15 bg-slate-900/90 p-5"
           >
             <div>
-              <div
-                className="mb-3 h-24 rounded-xl border border-white/15"
-                style={{
-                  background: `linear-gradient(135deg, ${m.skyTop}, ${m.groundColor}, ${m.wallAccent})`,
-                }}
-              />
+              <ArenaPreview map={m} />
+              {(m.id === 'ember_island' || m.id === 'alpine_rush') &&
+                <span className="mb-2 inline-block rounded bg-amber-300 px-2 py-0.5 text-[10px] font-black text-slate-950">NEW ARENA</span>}
               <div className="text-[10px] font-black tracking-widest text-amber-300">{m.subtitle}</div>
               <h3 className="text-xl font-black text-white">{m.name}</h3>
               <p className="mt-1.5 text-xs text-slate-300">{m.description}</p>
               <div className="mt-3 text-[11px] font-bold text-cyan-300">
-                {m.mysteryBoxes.length} Mystery Boxes · {m.spawnPoints.length} Spawns · {m.surfaces.length} Elevated Ramps/Bridges
+                Up to 20 racers · {m.mysteryBoxes.length} pickups · Multiple routes
               </div>
             </div>
             <div className="mt-4 flex gap-2">

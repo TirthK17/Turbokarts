@@ -26,6 +26,7 @@ export function TouchControls({ inputManager }: Props) {
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (stickPointerId.current !== null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     stickPointerId.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -104,6 +105,7 @@ export function TouchControls({ inputManager }: Props) {
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
               inputManager.setTouchState({ drift: true });
             }}
             onPointerUp={() => inputManager.setTouchState({ drift: false })}
@@ -116,10 +118,11 @@ export function TouchControls({ inputManager }: Props) {
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
-              inputManager.setTouchState({ throttle: -1 });
+              e.currentTarget.setPointerCapture(e.pointerId);
+              inputManager.setPedal('brake', true);
             }}
-            onPointerUp={() => inputManager.setTouchState({ throttle: 0 })}
-            onPointerCancel={() => inputManager.setTouchState({ throttle: 0 })}
+            onPointerUp={() => inputManager.setPedal('brake', false)}
+            onPointerCancel={() => inputManager.setPedal('brake', false)}
             className="game-canvas-touch flex h-12 w-16 items-center justify-center rounded-2xl border border-rose-400/50 bg-rose-500/20 text-xs font-black text-rose-200 backdrop-blur-md active:scale-95"
           >
             BRAKE
@@ -131,6 +134,7 @@ export function TouchControls({ inputManager }: Props) {
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
               inputManager.setTouchState({ fire: true });
             }}
             onPointerUp={() => inputManager.setTouchState({ fire: false })}
@@ -147,10 +151,11 @@ export function TouchControls({ inputManager }: Props) {
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
-              inputManager.setTouchState({ throttle: 1 });
+              e.currentTarget.setPointerCapture(e.pointerId);
+              inputManager.setPedal('gas', true);
             }}
-            onPointerUp={() => inputManager.setTouchState({ throttle: 0 })}
-            onPointerCancel={() => inputManager.setTouchState({ throttle: 0 })}
+            onPointerUp={() => inputManager.setPedal('gas', false)}
+            onPointerCancel={() => inputManager.setPedal('gas', false)}
             className="game-canvas-touch flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-cyan-300 bg-cyan-500/45 text-sm font-black tracking-wider text-white shadow-lg shadow-cyan-500/30 backdrop-blur-md active:scale-95"
           >
             GAS

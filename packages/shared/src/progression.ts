@@ -20,6 +20,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 ];
 
 export interface MatchHistoryEntry {
+  matchId?: string;
   timestamp: number;
   mapId: MapId;
   mode: 'online' | 'practice';

@@ -9,6 +9,8 @@ export const MAP_IDS = [
   'canyon_chaos',
   'cosmic_circuit',
   'candy_kingdom',
+  'ember_island',
+  'alpine_rush',
 ] as const;
 
 export const BOT_DIFFICULTIES = ['easy', 'normal', 'hard'] as const;
@@ -76,6 +78,7 @@ export const JoinRoomOptionsSchema = z.object({
   botCount: z.number().int().min(0).max(19).optional(),
   botDifficulty: z.enum(BOT_DIFFICULTIES).optional(),
   spectator: z.boolean().optional(),
+  frameV1: z.boolean().optional(),
   loadout: LoadoutSchema.optional(),
   playerId: z.string().max(48).optional(),
 });
@@ -127,6 +130,11 @@ export interface KartStateSnapshot {
   shotsFired: number;
   shotsHit: number;
   lastAckSeq: number;
+  driftBoostsCount: number;
+  grounded: boolean;
+  driftBoostTimer: number;
+  padTimer: number;
+  onPad: boolean;
   loadout: KartLoadout;
 }
 
@@ -183,6 +191,7 @@ export interface MatchSnapshot {
   hostId: string;
   mapId: MapId;
   phase: MatchPhase;
+  round: number;
   tick: number;
   timeRemainingSec: number;
   phaseTimerSec: number;

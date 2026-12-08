@@ -1,25 +1,79 @@
 import * as THREE from 'three';
 import type { MapDefinition, MapProp } from '@tka/shared';
 
-function createTileTexture(colorA: string, colorB: string): THREE.CanvasTexture {
+function createCircuitTexture(map: MapDefinition, lowDetail: boolean): THREE.CanvasTexture {
+  const size = lowDetail ? 512 : 1024;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = colorA;
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.fillStyle = colorB;
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillRect(128, 128, 128, 128);
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(0, 0, 128, 128);
-  ctx.strokeRect(128, 128, 128, 128);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 16);
-  return tex;
+  ctx.scale(size / 1024, size / 1024);
+  ctx.fillStyle = map.tileColorA;
+  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillStyle = map.tileColorB;
+  ctx.globalAlpha = 0.12;
+  for (let y = 0; y < 32; y++) {
+    for (let x = y % 2; x < 32; x += 2) ctx.fillRect(x * 32, y * 32, 32, 32);
+  }
+  ctx.globalAlpha = 1;
+
+  if (map.roadPaths) {
+    const paths = new Path2D();
+    for (const points of map.roadPaths) {
+      points.forEach(([x, z], i) => {
+        const px = (x / (map.halfX * 2) + 0.5) * 1024;
+        const pz = (z / (map.halfZ * 2) + 0.5) * 1024;
+        if (i === 0) paths.moveTo(px, pz); else paths.lineTo(px, pz);
+      });
+    }
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.strokeStyle = map.wallAccent;
+    ctx.lineWidth = 86;
+    ctx.stroke(paths);
+    ctx.strokeStyle = '#f5f6ef';
+    ctx.setLineDash([15, 15]);
+    ctx.stroke(paths);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = map.id === 'alpine_rush' ? '#8fb7cc' : '#675969';
+    ctx.lineWidth = 70;
+    ctx.stroke(paths);
+    ctx.strokeStyle = '#ffffff80';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([14, 22]);
+    ctx.stroke(paths);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = lowDetail ? 1 : 4;
+    return texture;
+  }
+
+  // The perimeter lane links the outside pads. Four feeder lanes line up with
+  // the central bridges. These markings do not change surface traction.
+  const loop = new Path2D();
+  loop.roundRect(93, 93, 838, 838, 125);
+  ctx.strokeStyle = map.wallAccent;
+  ctx.lineWidth = 79;
+  ctx.stroke(loop);
+  ctx.strokeStyle = '#e9f1ec';
+  ctx.setLineDash([18, 18]);
+  ctx.stroke(loop);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = map.id === 'canyon_chaos' ? '#955636' : '#344659';
+  ctx.lineWidth = 67;
+  ctx.stroke(loop);
+  ctx.lineWidth = 44;
+  ctx.beginPath();
+  ctx.moveTo(93, 512); ctx.lineTo(931, 512);
+  ctx.moveTo(512, 93); ctx.lineTo(512, 931);
+  ctx.stroke();
+  ctx.strokeStyle = '#d7e8e9';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([18, 24]);
+  ctx.stroke(loop);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = lowDetail ? 1 : 4;
+  return texture;
 }
 
 function createBoostChevronTexture(): THREE.CanvasTexture {
@@ -64,7 +118,9 @@ export function createMysteryBoxTexture(): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('?', 64, 68);
-  return new THREE.CanvasTexture(canvas);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 function buildPropMesh(prop: MapProp): THREE.Group {
@@ -92,6 +148,45 @@ function buildPropMesh(prop: MapProp): THREE.Group {
       frond.rotation.y = -a;
       frond.castShadow = true;
       g.add(frond);
+    }
+  } else if (prop.kind === 'pine') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 2.2, 7),
+      new THREE.MeshStandardMaterial({ color: '#786154', roughness: 1 }));
+    trunk.position.y = 1.1;
+    g.add(trunk);
+    const needles = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 });
+    const snow = new THREE.MeshStandardMaterial({ color: prop.accent ?? '#f5fbff', roughness: 0.85 });
+    for (let i = 0; i < 3; i++) {
+      const radius = 2.3 - i * 0.55;
+      const branch = new THREE.Mesh(new THREE.ConeGeometry(radius, 3.0, 8), needles);
+      branch.position.y = 2.8 + i * 1.55;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.85, 2.55, 8), snow);
+      cap.position.y = branch.position.y + 0.25;
+      g.add(branch, cap);
+    }
+  } else if (prop.kind === 'mountain' || prop.kind === 'volcano') {
+    const volcano = prop.kind === 'volcano';
+    const rock = new THREE.Mesh(new THREE.CylinderGeometry(volcano ? 3 : 0, 13, 22, 9),
+      new THREE.MeshStandardMaterial({ color: prop.color, roughness: 1, flatShading: true }));
+    rock.position.y = 11;
+    g.add(rock);
+    if (volcano) {
+      const lava = new THREE.Mesh(new THREE.CircleGeometry(2.9, 20),
+        new THREE.MeshBasicMaterial({ color: prop.accent ?? '#ff8b43' }));
+      lava.rotation.x = -Math.PI / 2;
+      lava.position.y = 22.05;
+      g.add(lava);
+      const smoke = new THREE.MeshStandardMaterial({ color: '#b4a0b7', roughness: 1 });
+      for (let i = 0; i < 4; i++) {
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6 + i * 0.7, 1), smoke);
+        puff.position.set(i * 0.8, 25 + i * 3.7, i * 0.3);
+        g.add(puff);
+      }
+    } else {
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(5.7, 9.7, 9),
+        new THREE.MeshStandardMaterial({ color: prop.accent ?? '#ffffff', roughness: 1, flatShading: true }));
+      cap.position.y = 17.3;
+      g.add(cap);
     }
   } else if (prop.kind === 'bush') {
     const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.75 });
@@ -172,6 +267,35 @@ function buildPropMesh(prop: MapProp): THREE.Group {
     );
     ring.rotation.x = Math.PI / 2.6;
     g.add(ring);
+  } else if (prop.kind === 'mesa') {
+    for (let i = 0; i < 4; i++) {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(9 - i * 1.3, 12 - i * 1.6, 3.5, 8),
+        new THREE.MeshStandardMaterial({ color: i % 2 ? '#c5683e' : prop.color, flatShading: true }));
+      band.position.y = 1.75 + i * 3.5;
+      g.add(band);
+    }
+  } else if (prop.kind === 'candy_cane') {
+    for (let i = 0; i < 8; i++) {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 12),
+        new THREE.MeshStandardMaterial({ color: i % 2 ? prop.color : '#ffefd7' }));
+      band.position.y = i * 0.8 + 0.4;
+      g.add(band);
+    }
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.5, 10, 20, Math.PI),
+      new THREE.MeshStandardMaterial({ color: prop.color }));
+    hook.position.set(1.25, 6.4, 0);
+    g.add(hook);
+  } else if (prop.kind === 'holo_sign') {
+    const trim = new THREE.MeshBasicMaterial({ color: prop.accent ?? '#ffdf59' });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 0.2), new THREE.MeshStandardMaterial({ color: '#182842' }));
+    sign.position.y = 7.8;
+    g.add(sign);
+    for (let i = -2; i <= 2; i++) {
+      const slash = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 0.23), trim);
+      slash.rotation.z = -0.45;
+      slash.position.set(i * 1.2, 7.8, 0);
+      g.add(slash);
+    }
   } else {
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(1.4, 0),
@@ -218,8 +342,13 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
       uniform vec3 bottomColor;
       varying vec3 vWorldPos;
       void main() {
-        float h = clamp((vWorldPos.y + 15.0) / 140.0, 0.0, 1.0);
-        gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 0.7)), 1.0);
+        float h = clamp((vWorldPos.y + 8.0) / 230.0, 0.0, 1.0);
+        vec3 direction = normalize(vWorldPos);
+        float sun = max(0.0, dot(direction, normalize(vec3(-0.64, 0.34, -0.72))));
+        vec3 sky = mix(bottomColor, topColor, pow(h, 0.7));
+        sky += vec3(1.0, 0.78, 0.45) * (0.16 * pow(sun, 18.0) + smoothstep(0.997, 0.999, sun));
+        gl_FragColor = vec4(sky, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -247,7 +376,7 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
   }
 
   // Main tiled arena floor
-  const tileTex = createTileTexture(map.tileColorA, map.tileColorB);
+  const tileTex = createCircuitTexture(map, detail === 'low');
   textures.push(tileTex);
   const floorMat = new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.78, metalness: 0.05 });
   const floor = new THREE.Mesh(new THREE.BoxGeometry(map.halfX * 2, 0.8, map.halfZ * 2), floorMat);
@@ -262,14 +391,17 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
       new THREE.PlaneGeometry(w.hx * 2, w.hz * 2, 12, 12),
       new THREE.MeshStandardMaterial({
         color: w.color,
-        roughness: 0.18,
-        metalness: 0.3,
+        roughness: 0.4,
+        metalness: 0.05,
+        emissive: map.id === 'ember_island' ? w.color : '#000000',
+        emissiveIntensity: map.id === 'ember_island' ? 0.5 : 0,
         transparent: true,
         opacity: 0.88,
       })
     );
     wm.rotation.x = -Math.PI / 2;
     wm.position.set(w.x, w.y, w.z);
+    wm.userData.baseY = w.y;
     group.add(wm);
     waterMesh = wm;
   }
@@ -279,7 +411,7 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
   const accentMat = new THREE.MeshStandardMaterial({
     color: map.wallAccent,
     emissive: map.wallAccent,
-    emissiveIntensity: 0.45,
+    emissiveIntensity: 0.12,
   });
   const wallDefs: [number, number, number, number][] = [
     [0, -map.halfZ - 0.8, map.halfX * 2 + 3.2, 1.6],
@@ -327,9 +459,14 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
       deck.castShadow = true;
       group.add(deck);
 
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2 + 0.2, 0.22, s.hz * 2 + 0.2), tMat);
-      trim.position.set(s.x, s.yStart - 0.12, s.z);
-      group.add(trim);
+      // Border strips leave the deck's driving surface visible.
+      for (const side of [-1, 1]) {
+        const edgeX = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, s.hz * 2), tMat);
+        edgeX.position.set(s.x + side * (s.hx - 0.11), s.yStart + 0.015, s.z);
+        const edgeZ = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.12, 0.22), tMat);
+        edgeZ.position.set(s.x, s.yStart + 0.015, s.z + side * (s.hz - 0.11));
+        group.add(edgeX, edgeZ);
+      }
 
       if (s.hasRails && s.railAxis) {
         if (s.railAxis === 'x') {
@@ -367,7 +504,9 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     const mesh = new THREE.Mesh(geom, oMat);
     mesh.position.set(o.x, o.y + o.hy * 0.5, o.z);
     if (o.style === 'rock' || o.style === 'crystal') {
-      mesh.scale.set(1, o.hy / Math.max(o.hx, o.hz) * 0.65, 1);
+      geom.computeBoundingBox();
+      const size = geom.boundingBox!.getSize(new THREE.Vector3());
+      mesh.scale.set(o.hx * 2 / size.x, o.hy / size.y, o.hz * 2 / size.z);
     }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -397,6 +536,28 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     group.add(pad);
   }
 
+  // Painted approach markers make a ramp's upper lip legible at driving speed.
+  const markers = map.surfaces.filter(s => s.kind === 'ramp');
+  const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.025, 1),
+    new THREE.MeshBasicMaterial({ color: map.wallAccent }), markers.length * 4);
+  const marker = new THREE.Object3D();
+  markers.forEach((ramp, i) => {
+    const alongZ = ramp.slopeAxis === 'z';
+    const run = (alongZ ? ramp.hz : ramp.hx) * 2;
+    const angle = Math.atan2(ramp.yEnd - ramp.yStart, run) * (ramp.slopeDir ?? 1);
+    for (let n = 0; n < 4; n++) {
+      const fraction = 0.22 + n * 0.19;
+      const offset = (fraction - 0.5) * run * (ramp.slopeDir ?? 1);
+      marker.position.set(ramp.x + (alongZ ? 0 : offset),
+        ramp.yStart + (ramp.yEnd - ramp.yStart) * fraction + 0.055, ramp.z + (alongZ ? offset : 0));
+      marker.rotation.set(alongZ ? -angle : 0, 0, alongZ ? 0 : angle);
+      marker.scale.set(alongZ ? ramp.hx * 1.5 : 0.24, 1, alongZ ? 0.24 : ramp.hz * 1.5);
+      marker.updateMatrix();
+      paint.setMatrixAt(i * 4 + n, marker.matrix);
+    }
+  });
+  group.add(paint);
+
   // Decorative Props
   const maxProps = detail === 'low' ? Math.ceil(map.props.length * 0.5) : map.props.length;
   for (let i = 0; i < maxProps; i++) {
@@ -404,6 +565,7 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
   }
 
   const dispose = () => {
+    paint.dispose();
     textures.forEach((t) => t.dispose());
     group.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();

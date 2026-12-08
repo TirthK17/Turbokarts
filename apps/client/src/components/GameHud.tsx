@@ -9,7 +9,6 @@ import { TouchControls } from './TouchControls.js';
 interface Props {
   inputManager: InputManager;
   onPlayAgain: () => void;
-  onReturnLobby: () => void;
   onReturnMenu: () => void;
   onToggleFullscreen: () => void;
 }
@@ -24,7 +23,6 @@ function formatClock(sec: number): string {
 export function GameHud({
   inputManager,
   onPlayAgain,
-  onReturnLobby,
   onReturnMenu,
   onToggleFullscreen,
 }: Props) {
@@ -43,6 +41,7 @@ export function GameHud({
   }, []);
   const touchOverlayActive = controlScheme === 'touch' || (controlScheme === 'auto' && touchAuto);
 
+  const reduceMotion = useGameStore(s => s.settings.reducedMotion);
   const local = hud.localKart;
   const localRank = hud.leaderboard.findIndex((k) => k.id === hud.localId) + 1 || 1;
   const weaponDef = local?.weaponId ? WEAPONS[local.weaponId] : null;
@@ -70,7 +69,7 @@ export function GameHud({
         <div className="pointer-events-auto w-36 sm:w-60 rounded-xl border border-cyan-400/25 bg-slate-950/75 p-1.5 sm:p-2.5 backdrop-blur-md shadow-xl">
           <div className="mb-1 flex items-center justify-between text-[9px] sm:text-[10px] font-black tracking-wider text-cyan-300">
             <span>#{localRank}/{hud.leaderboard.length}</span>
-            <span className="text-slate-400">{hud.activePlayers}/{hud.maxPlayers} LIVE</span>
+            <span className="text-slate-400">{sessionMode === 'practice' ? 'PRACTICE' : `${hud.activePlayers}/${hud.maxPlayers} LIVE`}</span>
           </div>
           <div className="space-y-0.5 sm:space-y-1">
             {hud.leaderboard.slice(0, 3).map((k, idx) => (
@@ -254,6 +253,9 @@ export function GameHud({
       {/* Countdown Overlay */}
       {hud.phase === 'countdown' && (
         <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/35">
+          <div className="mb-3 flex gap-2 rounded-full bg-slate-950/90 px-3 py-2">
+            {[3,2,1].map(n => <i key={n} className={`h-3 w-3 rounded-full ${Math.ceil(hud.phaseTimerSec) <= n ? 'bg-amber-400 shadow-[0_0_9px_#ffb82a]' : 'bg-slate-700'}`} />)}
+          </div>
           <div className="text-sm font-black tracking-[0.35em] text-cyan-300">GET READY</div>
           <div className="text-7xl sm:text-9xl font-black italic text-yellow-300 drop-shadow-[0_4px_24px_rgba(250,204,21,0.5)]">
             {Math.max(1, Math.ceil(hud.phaseTimerSec))}
@@ -334,11 +336,16 @@ export function GameHud({
       )}
 
       {/* Winner Celebration & Final Results Screen */}
-      {(hud.phase === 'finished' || hud.phase === 'celebration' || hud.phase === 'results') && (
+      {(hud.phase === 'finished' || hud.phase === 'celebration') && (
+        <div className="finish-flag" role="status"><small>CHEQUERED FLAG</small>
+          <strong>{winners.length > 1 ? 'Joint victory' : `${winners[0]?.name ?? 'Champion'} wins`}</strong>
+        </div>
+      )}
+      {hud.phase === 'results' && (
         <div className="fixed inset-0 z-40 flex items-center justify-center overflow-hidden bg-slate-950/85 p-4 backdrop-blur-md">
           {/* Confetti overlay */}
           <div className="pointer-events-none fixed inset-0 overflow-hidden">
-            {Array.from({ length: 24 }).map((_, i) => (
+            {!reduceMotion && Array.from({ length: 24 }).map((_, i) => (
               <div
                 key={i}
                 className="confetti-piece absolute top-0 h-3 w-2 rounded-sm"
@@ -351,7 +358,7 @@ export function GameHud({
             ))}
           </div>
 
-          <div className="relative z-10 w-full max-w-3xl rounded-3xl border border-cyan-400/40 bg-slate-900/95 p-5 sm:p-7 shadow-2xl">
+          <div className="race-results relative z-10 max-h-[95dvh] overflow-y-auto w-full max-w-3xl rounded-3xl border border-cyan-400/40 bg-slate-900/95 p-5 sm:p-7 shadow-2xl">
             <div className="text-center">
               <div className="text-xs font-black tracking-[0.3em] text-yellow-300">MATCH COMPLETE</div>
               <h2 className="mt-1 text-3xl sm:text-5xl font-black italic text-white">
@@ -364,9 +371,9 @@ export function GameHud({
                   1st Place · Kills: {winners[0].kills} · Deaths: {winners[0].deaths} · Assists: {winners[0].assists}
                 </p>
               )}
-              {hud.phase === 'results' && (
+              {sessionMode === 'online' && (
                 <p className="mt-1 text-xs font-bold text-amber-300">
-                  Next match preparing in {Math.max(1, Math.ceil(hud.phaseTimerSec))}s...
+                  {hud.isPrivate ? 'Lobby opens' : 'Next round'} in {Math.max(1, Math.ceil(hud.phaseTimerSec))}s
                 </p>
               )}
             </div>
@@ -404,22 +411,14 @@ export function GameHud({
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-              <button
+              {!hud.isSpectator && <button
                 type="button"
+                disabled={sessionMode === 'online' && hud.localId !== hud.hostId && local?.ready}
                 onClick={onPlayAgain}
                 className="rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-6 py-3 text-sm font-black text-slate-950 shadow-lg hover:brightness-110"
               >
-                PLAY AGAIN
-              </button>
-              {sessionMode === 'online' && (
-                <button
-                  type="button"
-                  onClick={onReturnLobby}
-                  className="rounded-xl border border-cyan-400/40 bg-slate-800 px-5 py-3 text-sm font-bold text-white hover:bg-slate-700"
-                >
-                  RETURN TO LOBBY
-                </button>
-              )}
+                {sessionMode === 'online' && hud.localId !== hud.hostId ? (local?.ready ? 'READY FOR REMATCH' : 'READY UP') : 'PLAY AGAIN'}
+              </button>}
               <button
                 type="button"
                 onClick={onReturnMenu}
@@ -432,7 +431,7 @@ export function GameHud({
         </div>
       )}
 
-      <TouchControls inputManager={inputManager} />
+      {hud.phase === 'active' && !hud.isSpectator && <TouchControls inputManager={inputManager} />}
     </>
   );
 }

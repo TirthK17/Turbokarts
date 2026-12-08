@@ -2,6 +2,7 @@ import { Room, ServerError, type Client } from 'colyseus';
 import { z } from 'zod';
 import {
   BOT_DIFFICULTIES,
+  encodeFrame,
   ClientInputSchema,
   DEFAULT_LOADOUT,
   GAME_CONFIG,
@@ -29,8 +30,10 @@ const ReadyPayloadSchema = z.object({ ready: z.boolean() });
 const PingPayloadSchema = z.object({ clientTime: z.number() });
 
 export class KartArenaRoom extends Room {
+  protected timing: { matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number } = {};
   private sim!: ArenaSimulation;
   private spectators = new Set<string>();
+  private compactClients = new Set<string>();
   private rateLimiter = new ClientRateLimiter();
   private lastAckByClient = new Map<string, number>();
   private patchTickCounter = 0;
@@ -38,8 +41,9 @@ export class KartArenaRoom extends Room {
 
   onCreate(options: Record<string, unknown>): void {
     const parsed = JoinRoomOptionsSchema.safeParse(options);
-    const opts = parsed.success ? parsed.data : {};
-    const isPrivate = Boolean(opts.isPrivate);
+    if (!parsed.success) throw new ServerError(400, 'Invalid room options.');
+    const opts = parsed.data;
+    const isPrivate = this.roomName === 'arena_private';
     const mapId: MapId = opts.mapId ?? 'tropical_turbo_bay';
     const roomCode = roomDirectory.generateRoomCode();
     const roomName =
@@ -60,14 +64,7 @@ export class KartArenaRoom extends Room {
       mapId,
       botCount: opts.botCount ?? 0,
       botDifficulty: opts.botDifficulty ?? 'normal',
-      matchDurationSec:
-        typeof options.testMatchDurationSec === 'number' ? options.testMatchDurationSec : GAME_CONFIG.matchDurationSec,
-      countdownSec:
-        typeof options.testCountdownSec === 'number' ? options.testCountdownSec : GAME_CONFIG.countdownSec,
-      resultsDurationSec:
-        typeof options.testResultsDurationSec === 'number'
-          ? options.testResultsDurationSec
-          : GAME_CONFIG.resultsDurationSec,
+      ...this.timing,
     });
 
     void this.setMatchmaking({
@@ -118,25 +115,32 @@ export class KartArenaRoom extends Room {
 
       this.patchTickCounter += 1;
       const phaseChanged = prevPhase !== this.sim.phase;
-      if (this.patchTickCounter >= 3 || phaseChanged) {
+      if (phaseChanged || (this.patchTickCounter >= 3 && this.sim.phase !== 'waiting')) {
         this.patchTickCounter = 0;
         const snapshot = this.sim.getSnapshot(this.spectators.size);
-        this.broadcast('state_snapshot', snapshot);
-        this.syncDirectory();
+        if (phaseChanged || !this.compactClients.size) {
+          this.broadcast('state_snapshot', snapshot);
+        } else {
+          const legacy = this.clients.filter(c => !this.compactClients.has(c.sessionId));
+          this.broadcast('state_frame', encodeFrame(snapshot), { except: legacy });
+          if (legacy.length) this.broadcast('state_snapshot', snapshot, {
+            except: this.clients.filter(c => this.compactClients.has(c.sessionId)),
+          });
+        }
+        if (phaseChanged) this.syncDirectory();
       }
     }, GAME_CONFIG.simHz);
   }
 
+  private allowMessage(client: Client): boolean {
+    const rate = this.rateLimiter.allow(client.sessionId);
+    if (rate.shouldKick) client.leave(4008);
+    return rate.ok;
+  }
+
   private registerMessageHandlers(): void {
     this.onMessage('input', (client, payload) => {
-      const rate = this.rateLimiter.allow(client.sessionId);
-      if (!rate.ok) {
-        if (rate.shouldKick) {
-          client.send('error_notice', { message: 'Input rate limit exceeded.' });
-          client.leave(4008);
-        }
-        return;
-      }
+      if (!this.allowMessage(client)) return;
       if (this.spectators.has(client.sessionId)) return;
 
       const parsed = ClientInputSchema.safeParse(payload);
@@ -160,16 +164,18 @@ export class KartArenaRoom extends Room {
     });
 
     this.onMessage('ready', (client, payload) => {
+      if (!this.allowMessage(client)) return;
       const parsed = ReadyPayloadSchema.safeParse(payload);
       if (!parsed.success) return;
       const kart = this.sim.ctx.karts.get(client.sessionId);
-      if (kart) {
+      if (kart && kart.ready !== parsed.data.ready) {
         kart.ready = parsed.data.ready;
         this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
       }
     });
 
     this.onMessage('host_action', (client, payload) => {
+      if (!this.allowMessage(client)) return;
       if (client.sessionId !== this.sim.hostId) {
         client.send('error_notice', { message: 'Only the room host can perform this action.' });
         return;
@@ -180,6 +186,7 @@ export class KartArenaRoom extends Room {
         return;
       }
       const cmd = parsed.data;
+      if (this.sim.phase !== 'waiting' && !(this.sim.phase === 'results' && cmd.action === 'start_match')) return;
       if (cmd.action === 'start_match') {
         this.sim.startCountdown();
       } else if (cmd.action === 'change_map') {
@@ -197,6 +204,7 @@ export class KartArenaRoom extends Room {
     });
 
     this.onMessage('ping', (client, payload) => {
+      if (!this.allowMessage(client)) return;
       const parsed = PingPayloadSchema.safeParse(payload);
       if (!parsed.success) return;
       client.send('pong', {
@@ -207,6 +215,7 @@ export class KartArenaRoom extends Room {
     });
 
     this.onMessage('request_sync', (client) => {
+      if (!this.allowMessage(client)) return;
       client.send('welcome', {
         sessionId: client.sessionId,
         reconnectionToken: client.reconnectionToken,
@@ -218,7 +227,8 @@ export class KartArenaRoom extends Room {
 
   onAuth(_client: Client, options: Record<string, unknown>): boolean {
     const parsed = JoinRoomOptionsSchema.safeParse(options);
-    const opts = parsed.success ? parsed.data : {};
+    if (!parsed.success) throw new ServerError(400, 'Invalid join options.');
+    const opts = parsed.data;
     const isSpectator = Boolean(opts.spectator);
 
     if (isSpectator) {
@@ -236,9 +246,11 @@ export class KartArenaRoom extends Room {
 
   onJoin(client: Client, options: Record<string, unknown>): void {
     const parsed = JoinRoomOptionsSchema.safeParse(options);
-    const opts = parsed.success ? parsed.data : {};
+    if (!parsed.success) throw new ServerError(400, 'Invalid join options.');
+    const opts = parsed.data;
     const isSpectator = Boolean(opts.spectator);
 
+    if (opts.frameV1) this.compactClients.add(client.sessionId);
     if (isSpectator) {
       this.spectators.add(client.sessionId);
     } else {
@@ -256,6 +268,7 @@ export class KartArenaRoom extends Room {
     const kart = this.sim.ctx.karts.get(client.sessionId);
     if (kart) {
       kart.connected = false;
+      this.sim.setInput(client.sessionId, { throttle: 0, steer: 0, fire: false, drift: false, recover: false });
       this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
     }
     try {
@@ -279,6 +292,7 @@ export class KartArenaRoom extends Room {
   }
 
   onLeave(client: Client): void {
+    this.compactClients.delete(client.sessionId);
     this.spectators.delete(client.sessionId);
     this.rateLimiter.clear(client.sessionId);
     this.lastAckByClient.delete(client.sessionId);
@@ -301,7 +315,7 @@ export class KartArenaRoom extends Room {
       spectators: this.spectators.size,
     });
     void this.setMatchmaking({
-      locked: activeHumans >= GAME_CONFIG.maxPlayers && this.spectators.size >= GAME_CONFIG.maxSpectators,
+      private: this.sim.isPrivate || activeHumans >= GAME_CONFIG.maxPlayers,
       metadata: {
         roomId: this.roomId,
         roomCode: this.sim.roomCode,

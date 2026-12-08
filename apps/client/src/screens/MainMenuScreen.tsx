@@ -20,6 +20,7 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
 
   const [modal, setModal] = useState<'none' | 'create' | 'join' | 'practice'>('none');
   const [joinCode, setJoinCode] = useState('');
+  const [nameDraft, setNameDraft] = useState(profile.guestName);
   const [spectateJoin, setSpectateJoin] = useState(false);
   const [roomName, setRoomName] = useState('');
   const [roomMap, setRoomMap] = useState<MapId>('tropical_turbo_bay');
@@ -27,7 +28,7 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
   const [roomDiff, setRoomDiff] = useState<BotDifficulty>('normal');
 
   return (
-    <div className="pointer-events-auto relative z-10 flex h-full w-full flex-col justify-between overflow-y-auto tka-scroll bg-gradient-to-r from-[#070d1d]/92 via-[#070d1d]/65 to-transparent p-4 sm:p-8">
+    <div className="starting-grid pointer-events-auto relative z-10 flex h-full w-full flex-col justify-between overflow-y-auto tka-scroll bg-gradient-to-r from-[#070d1d]/92 via-[#070d1d]/65 to-transparent p-4 sm:p-8">
       {/* Top Status Strip */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -35,7 +36,7 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
             TK
           </div>
           <div>
-            <div className="text-sm font-black tracking-widest text-white">TURBO KARTS ARENA</div>
+            <div className="text-sm font-black tracking-widest text-white">{profile.guestName}</div>
             <div className="text-[11px] font-bold text-cyan-300">
               v{serverStatus.version} · LVL {profile.level} · {profile.coins} COINS
             </div>
@@ -58,8 +59,9 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
 
           <input
             aria-label="Guest Racer Name"
-            value={profile.guestName}
-            onChange={(e) => setGuestName(e.target.value)}
+            value={nameDraft}
+            onChange={e => setNameDraft(e.target.value)}
+            onBlur={() => { setGuestName(nameDraft); setNameDraft(useGameStore.getState().profile.guestName); }}
             maxLength={18}
             placeholder="Racer Name"
             className="w-36 rounded-xl border border-cyan-400/35 bg-slate-950/85 px-3 py-1.5 text-xs font-black text-white outline-none focus:border-cyan-300"
@@ -69,37 +71,11 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
 
       {/* Main Hero & Action Panel */}
       <main className="my-auto flex flex-col items-start py-4">
-        <span className="rounded-full border border-orange-400/40 bg-orange-500/20 px-3 py-1 text-[10px] font-black tracking-widest text-orange-300">
-          20-PLAYER 3D ARENA KART COMBAT
-        </span>
-        <h1 className="mt-3 text-4xl font-black italic leading-[0.9] tracking-tight text-white sm:text-6xl lg:text-7xl">
-          TURBO KARTS
-          <span className="block bg-gradient-to-r from-cyan-300 via-sky-400 to-orange-400 bg-clip-text text-transparent">
-            ARENA
-          </span>
-        </h1>
-        <p className="mt-3 max-w-md text-xs sm:text-sm leading-relaxed text-slate-300">
-          Drift through tropical bridges, smash mystery weapon boxes, outmaneuver 19 rivals in 10-minute
-          free-for-all battles across desktop, tablet, and mobile browsers.
-        </p>
-
+        <p className="race-kicker">FREE-FOR-ALL <span> / </span> 10 MINUTES</p>
+        <h1 className="race-title">TURBO<br /><em>KARTS</em><span>ARENA</span></h1>
         {/* Primary Play Actions */}
         <div className="mt-5 flex w-full max-w-md flex-col gap-2.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              id="btn-play-now"
-              onClick={() => {
-                onUiClick();
-                if (serverStatus.reachable) void controller.joinQuickMatch(practiceConfig.mapId);
-                else controller.startOfflinePractice(practiceConfig);
-              }}
-              className="flex items-center justify-between rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-3.5 text-sm font-black tracking-wide text-slate-950 shadow-lg shadow-cyan-500/25 transition hover:brightness-110"
-            >
-              <span>PLAY NOW</span>
-              <span>→</span>
-            </button>
-
+          <div className="grid grid-cols-1 gap-2.5">
             <button
               type="button"
               id="btn-quick-match"
@@ -110,7 +86,7 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
               className="flex items-center justify-between rounded-2xl border border-cyan-400/45 bg-slate-900/85 px-5 py-3.5 text-sm font-black tracking-wide text-cyan-300 backdrop-blur transition hover:bg-cyan-500/20"
             >
               <span>QUICK MATCH</span>
-              <span>⚡</span>
+              <span aria-hidden="true">↗</span>
             </button>
           </div>
 
@@ -183,7 +159,7 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
           {profile.dailyChallenge.progress}/{profile.dailyChallenge.target})
           {profile.dailyChallenge.completed && ' ✓ COMPLETED'}
         </div>
-        <div>WASD / ARROWS · SPACE FIRE · SHIFT DRIFT · TOUCH & GAMEPAD SUPPORTED</div>
+        <div>WASD / STEER　 SPACE / FIRE　 SHIFT / DRIFT</div>
       </footer>
 
       {/* Modal: Create Private Room */}

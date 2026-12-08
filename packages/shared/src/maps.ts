@@ -1,4 +1,5 @@
 import type { MapId } from './config.js';
+import { EMBER_ISLAND, ALPINE_RUSH } from './expansionMaps.js';
 
 export interface TrackSurface {
   id: string;
@@ -87,7 +88,10 @@ export interface MapProp {
     | 'planet'
     | 'asteroid'
     | 'lollipop'
-    | 'candy_cane';
+    | 'candy_cane'
+    | 'pine'
+    | 'mountain'
+    | 'volcano';
   x: number;
   y: number;
   z: number;
@@ -123,6 +127,8 @@ export interface MapDefinition {
   spawnPoints: SpawnPoint[];
   waypoints: NavWaypoint[];
   props: MapProp[];
+  /** Ground-level painted routes, in world coordinates. They do not alter traction. */
+  roadPaths?: Array<Array<[number, number]>>;
 }
 
 function buildRingWaypoints(radiusX: number, radiusZ: number): NavWaypoint[] {
@@ -203,10 +209,10 @@ function buildMysteryBoxSpawns(centerDeckY = 4.2): MysteryBoxSpawn[] {
     [-6, centerDeckY + 1.1, 6],
     [0, centerDeckY + 1.1, -20],
     // Four bridge/underpass quadrants (12)
-    [-26, 1.1, -26],
-    [26, 1.1, -26],
-    [26, 1.1, 26],
-    [-26, 1.1, 26],
+    [-21, 1.1, -21],
+    [21, 1.1, -21],
+    [21, 1.1, 21],
+    [-21, 1.1, 21],
     [-19, 1.1, -40],
     [19, 1.1, -40],
     [40, 1.1, -19],
@@ -235,6 +241,8 @@ function buildMysteryBoxSpawns(centerDeckY = 4.2): MysteryBoxSpawn[] {
 }
 
 export const MAPS: Record<MapId, MapDefinition> = {
+  ember_island: EMBER_ISLAND,
+  alpine_rush: ALPINE_RUSH,
   tropical_turbo_bay: {
     id: 'tropical_turbo_bay',
     name: 'Tropical Turbo Bay',
@@ -533,6 +541,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     wallAccent: '#22d3ee',
     waterColor: '#0ea5e9',
     surfaces: [
+      { id: 'nm_alley_jump', kind: 'ramp', x: 41, z: -26, hx: 4.5, hz: 8, yStart: 0, yEnd: 2.6, slopeAxis: 'z', slopeDir: 1, color: '#334155', trimColor: '#22d3ee' },
       { id: 'nm_center', kind: 'platform', x: 0, z: 0, hx: 13, hz: 13, yStart: 4.0, yEnd: 4.0, color: '#1e293b', trimColor: '#22d3ee' },
       { id: 'nm_nb', kind: 'bridge', x: 0, z: -20, hx: 5.5, hz: 7.5, yStart: 4.0, yEnd: 4.0, color: '#0f172a', trimColor: '#f43f5e', hasRails: true, railAxis: 'x' },
       { id: 'nm_nr', kind: 'ramp', x: 0, z: -34, hx: 5.5, hz: 7, yStart: 0, yEnd: 4.0, slopeAxis: 'z', slopeDir: 1, color: '#334155', trimColor: '#22d3ee' },
@@ -590,6 +599,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     wallAccent: '#f59e0b',
     waterColor: '#0e7490',
     surfaces: [
+      { id: 'cc_mesa_launch', kind: 'ramp', x: -42, z: 16, hx: 8, hz: 4, yStart: 0, yEnd: 3.2, slopeAxis: 'x', slopeDir: 1, color: '#b45309', trimColor: '#fde047' },
       { id: 'cc_center', kind: 'platform', x: 0, z: 0, hx: 13, hz: 13, yStart: 3.8, yEnd: 3.8, color: '#9a3412', trimColor: '#fbbf24' },
       { id: 'cc_nb', kind: 'bridge', x: 0, z: -20, hx: 5.5, hz: 7.5, yStart: 3.8, yEnd: 3.8, color: '#78350f', trimColor: '#f59e0b', hasRails: true, railAxis: 'x' },
       { id: 'cc_nr', kind: 'ramp', x: 0, z: -34, hx: 5.5, hz: 7, yStart: 0, yEnd: 3.8, slopeAxis: 'z', slopeDir: 1, color: '#b45309', trimColor: '#fde047' },
@@ -646,6 +656,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     wallAccent: '#38bdf8',
     waterColor: '#0f172a',
     surfaces: [
+      { id: 'cos_orbit_jump', kind: 'ramp', x: 35, z: -16, hx: 8, hz: 4, yStart: 0, yEnd: 3.6, slopeAxis: 'x', slopeDir: -1, color: '#4f46e5', trimColor: '#22d3ee' },
       { id: 'cos_center', kind: 'platform', x: 0, z: 0, hx: 13, hz: 13, yStart: 4.5, yEnd: 4.5, color: '#4338ca', trimColor: '#38bdf8' },
       { id: 'cos_nb', kind: 'bridge', x: 0, z: -20, hx: 5.5, hz: 7.5, yStart: 4.5, yEnd: 4.5, color: '#0284c7', trimColor: '#7dd3fc', hasRails: true, railAxis: 'x' },
       { id: 'cos_nr', kind: 'ramp', x: 0, z: -34, hx: 5.5, hz: 7, yStart: 0, yEnd: 4.5, slopeAxis: 'z', slopeDir: 1, color: '#6366f1', trimColor: '#a5f3fc' },
@@ -699,6 +710,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     wallAccent: '#fef08a',
     waterColor: '#f43f5e',
     surfaces: [
+      { id: 'ck_sugar_launch', kind: 'ramp', x: -42, z: -22, hx: 4.5, hz: 7, yStart: 0, yEnd: 2.3, slopeAxis: 'z', slopeDir: -1, color: '#ec4899', trimColor: '#fef3c7' },
       { id: 'ck_center', kind: 'platform', x: 0, z: 0, hx: 12.5, hz: 12.5, yStart: 4.0, yEnd: 4.0, color: '#fef08a', trimColor: '#ec4899' },
       { id: 'ck_nb', kind: 'bridge', x: 0, z: -19, hx: 5.5, hz: 7.5, yStart: 4.0, yEnd: 4.0, color: '#78350f', trimColor: '#f472b6', hasRails: true, railAxis: 'x' },
       { id: 'ck_nr', kind: 'ramp', x: 0, z: -33, hx: 5.5, hz: 7, yStart: 0, yEnd: 4.0, slopeAxis: 'z', slopeDir: 1, color: '#f472b6', trimColor: '#fff' },

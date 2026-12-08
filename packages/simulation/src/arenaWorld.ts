@@ -67,6 +67,7 @@ export class ArenaSimulation {
   map: MapDefinition;
   phase: MatchPhase = 'waiting';
   tick = 0;
+  round = 0;
   timeRemainingSec: number;
   phaseTimerSec = 0;
   matchDurationSec: number;
@@ -76,6 +77,7 @@ export class ArenaSimulation {
   readonly ctx: CombatContext;
   private botBrains = new Map<string, BotBrainState>();
   private latestInputs = new Map<string, SimInput>();
+  private finishOrder: KartStateSnapshot[] | null = null;
 
   constructor(cfg: ArenaConfig) {
     this.roomId = cfg.roomId;
@@ -98,7 +100,7 @@ export class ArenaSimulation {
       events: [],
       simTimeSec: 0,
       nextIdCounter: 0,
-      rng: createSeededRng(cfg.seed ?? 20261206),
+      rng: createSeededRng(cfg.seed ?? Date.now()),
     };
 
     if (cfg.botCount && cfg.botCount > 0) {
@@ -192,6 +194,7 @@ export class ArenaSimulation {
   startCountdown(): void {
     if (this.phase === 'waiting' || this.phase === 'results') {
       this.resetMatchEntities();
+      this.round++;
       this.phase = 'countdown';
       this.phaseTimerSec = this.countdownSec;
     }
@@ -199,19 +202,22 @@ export class ArenaSimulation {
 
   startImmediately(): void {
     this.resetMatchEntities();
+    this.round++;
     this.phase = 'active';
     this.timeRemainingSec = this.matchDurationSec;
     this.phaseTimerSec = 0;
   }
 
   resetMatchEntities(): void {
+    this.finishOrder = null;
     this.timeRemainingSec = this.matchDurationSec;
     this.ctx.projectiles = [];
     this.ctx.killFeed = [];
     this.ctx.boxes = createMysteryBoxes(this.map);
+    this.latestInputs.clear();
     let idx = 0;
     for (const k of this.ctx.karts.values()) {
-      const sp = this.map.spawnPoints[(idx * 2) % this.map.spawnPoints.length]!;
+      const sp = this.map.spawnPoints[(idx * 7) % this.map.spawnPoints.length]!;
       idx++;
       k.x = sp.x;
       k.y = sp.y;
@@ -248,6 +254,15 @@ export class ArenaSimulation {
       k.boxesCollected = 0;
       k.shotsFired = 0;
       k.shotsHit = 0;
+      k.driftBoostsCount = 0;
+      k.boosting = false;
+      k.onPad = false;
+      k.speed = k.steerAngle = k.wheelSpin = k.recoverCooldown = 0;
+      k.grounded = true;
+      k.ready = k.isBot;
+      k.lastAttackerId = null;
+      k.lastDamagedAt = -999;
+      if (k.isBot) this.botBrains.set(k.id, createBotBrain(this.map, idx - 1));
       k.recentDamagers.clear();
       k.spinHitCooldowns.clear();
       k.lastGroundedPos = { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw };
@@ -313,6 +328,7 @@ export class ArenaSimulation {
     // Active combat simulation
     this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
     if (this.timeRemainingSec <= 0) {
+      this.finishOrder = Array.from(this.ctx.karts.values(), toKartSnapshot);
       this.phase = 'finished';
       this.phaseTimerSec = GAME_CONFIG.finishedFreezeSec;
       return { events: [], pickups: [] };
@@ -359,7 +375,10 @@ export class ArenaSimulation {
   }
 
   getSnapshot(spectatorCount = 0): MatchSnapshot {
-    const karts = Array.from(this.ctx.karts.values()).map(toKartSnapshot);
+    const karts = this.finishOrder
+      ? this.finishOrder.map(kart => ({ ...kart, connected: this.ctx.karts.get(kart.id)?.connected ?? false,
+          ready: this.ctx.karts.get(kart.id)?.ready ?? false }))
+      : Array.from(this.ctx.karts.values(), toKartSnapshot);
     return {
       roomId: this.roomId,
       roomCode: this.roomCode,
@@ -368,6 +387,7 @@ export class ArenaSimulation {
       hostId: this.hostId,
       mapId: this.map.id,
       phase: this.phase,
+      round: this.round,
       tick: this.tick,
       timeRemainingSec: Number(this.timeRemainingSec.toFixed(2)),
       phaseTimerSec: Number(this.phaseTimerSec.toFixed(2)),
