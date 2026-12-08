@@ -21,11 +21,13 @@ import type { ArenaRenderer } from '../rendering/ArenaRenderer.js';
 import { useGameStore } from '../stores/gameStore.js';
 
 function resolveServerEndpoints(): { httpUrl: string; wsUrl: string } {
-  const custom = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
-  if (custom) {
-    const clean = custom.replace(/\/+$/, '');
-    const ws = clean.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-    return { httpUrl: clean, wsUrl: ws };
+  const raw = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
+  if (raw) {
+    const withProto = /^(https?|wss?):\/\//i.test(raw) ? raw : `https://${raw}`;
+    const clean = withProto.replace(/\/+$/, '');
+    const httpUrl = clean.replace(/^ws:/i, 'http:').replace(/^wss:/i, 'https:');
+    const wsUrl = clean.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+    return { httpUrl, wsUrl };
   }
   if (typeof window === 'undefined') {
     return { httpUrl: 'http://127.0.0.1:2567', wsUrl: 'ws://127.0.0.1:2567' };

@@ -13,9 +13,35 @@ const PORT = Number(process.env.PORT ?? 2567);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? (process.env.NODE_ENV === 'production' ? '' : '*');
 
+function matchesOriginPattern(origin: string, pattern: string): boolean {
+  const clean = pattern.trim().replace(/\/+$/, '');
+  if (!clean) return false;
+  if (clean === '*' || clean === origin) return true;
+  if (clean.includes('*.')) {
+    try {
+      const oUrl = new URL(origin);
+      const [scheme, rest] = clean.split('://');
+      if (!scheme || !rest?.startsWith('*.')) return false;
+      const suffix = rest.slice(1);
+      return oUrl.protocol === `${scheme}:` && oUrl.hostname.endsWith(suffix);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function allowedOrigin(origin: string, host?: string): boolean {
-  if (CORS_ORIGIN) return CORS_ORIGIN === '*' || CORS_ORIGIN === origin;
-  try { return new URL(origin).host === host; } catch { return false; }
+  const cleanOrigin = origin.trim().replace(/\/+$/, '');
+  if (!cleanOrigin) return false;
+  if (CORS_ORIGIN) {
+    return CORS_ORIGIN.split(',').some((entry) => matchesOriginPattern(cleanOrigin, entry));
+  }
+  try {
+    return new URL(cleanOrigin).host === host;
+  } catch {
+    return false;
+  }
 }
 
 export async function createGameServer(port = PORT, host = HOST, timing: {
