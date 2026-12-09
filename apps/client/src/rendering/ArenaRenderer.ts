@@ -133,15 +133,40 @@ export class ArenaRenderer {
   private cameraTarget = new THREE.Vector3(0, 1.5, 0);
   private shakeIntensity = 0;
   private settings: GameSettings;
+  private contextLost = false;
   private handleContextLost = (event: Event) => {
     event.preventDefault();
+    this.contextLost = true;
+    this.adaptiveRes.suspend();
     this.onContextLost?.();
   };
+  private handleContextRestored = () => {
+    this.contextLost = false;
+    this.adaptiveRes.suspend();
+    this.lastShowcaseKey = '';
+    this.lastAppliedPixelRatio = -1;
+    this.glowDisabledByPerf = false;
+    this.sunLight.shadow.needsUpdate = true;
+    this.applySettings(this.settings);
+    this.onContextRestored?.();
+  };
+  private handleWindowResize = () => {
+    this.lastShowcaseKey = '';
+    this.adaptiveRes.suspend();
+    this.resizeIfNeeded();
+  };
   private onContextLost?: () => void;
+  private onContextRestored?: () => void;
 
-  constructor(canvas: HTMLCanvasElement, settings: GameSettings, onContextLost?: () => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    settings: GameSettings,
+    onContextLost?: () => void,
+    onContextRestored?: () => void
+  ) {
     this.settings = settings;
     this.onContextLost = onContextLost;
+    this.onContextRestored = onContextRestored;
 
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -159,6 +184,11 @@ export class ArenaRenderer {
     this.renderer.toneMappingExposure = 1.15;
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.handleWindowResize);
+      window.addEventListener('orientationchange', this.handleWindowResize);
+    }
 
     this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.2, 420);
 
@@ -222,7 +252,8 @@ export class ArenaRenderer {
 
   private shouldUseGlowPass(): boolean {
     const tier = getRenderTier(this.settings);
-    return (tier === 'high' || tier === 'ultra') && this.settings.bloom && !this.glowDisabledByPerf;
+    const tierAllowsGlow = tier === 'high' || tier === 'ultra' || this.settings.graphicsPreset === 'custom';
+    return tierAllowsGlow && this.settings.bloom && !this.glowDisabledByPerf;
   }
 
   private syncGlowPass(): void {
@@ -311,7 +342,8 @@ export class ArenaRenderer {
     this.applyEffectivePixelRatio();
     this.resizeIfNeeded();
     this.syncGlowPass();
-    this.renderer.shadowMap.enabled = settings.shadows && tier !== 'low';
+    this.renderer.shadowMap.enabled =
+      settings.shadows && (settings.graphicsPreset === 'custom' || tier !== 'low');
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
     const desiredShadowSize = tier === 'high' || tier === 'ultra' ? 2048 : 1024;
     if (desiredShadowSize !== this.currentShadowMapSize) {
@@ -348,7 +380,14 @@ export class ArenaRenderer {
 
     const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy?.() ?? 4);
     const tier = getRenderTier(this.settings);
-    const detail = tier === 'ultra' ? 'high' : tier === 'low' ? 'low' : this.settings.environmentDetail;
+    const detail =
+      this.settings.graphicsPreset === 'custom'
+        ? this.settings.environmentDetail
+        : tier === 'ultra'
+          ? 'high'
+          : tier === 'low'
+            ? 'low'
+            : this.settings.environmentDetail;
     this.builtMap = buildMapGroup(map, detail, maxAniso);
     this.scene.add(this.builtMap.group);
 
@@ -490,11 +529,41 @@ export class ArenaRenderer {
       triangles: this.lastFrameTriangles || this.renderer.info.render.triangles,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
+      renderTargets:
+        (this.glowPass?.isSupported() ? 4 : 0) +
+        (this.sunLight.castShadow && this.sunLight.shadow.map ? 1 : 0),
       programs: this.renderer.info.programs?.length ?? 0,
     };
   }
 
+  private releaseMatchResources(): void {
+    this.particles.clear();
+    for (const ring of this.shockRings) {
+      this.scene.remove(ring.group);
+      ring.ringMat.dispose();
+      ring.arcMat.dispose();
+    }
+    for (const scorch of this.scorches) {
+      this.scene.remove(scorch.mesh);
+      scorch.mat.dispose();
+    }
+    this.shockRings.length = this.scorches.length = 0;
+    for (const rig of this.kartRigs.values()) {
+      this.scene.remove(rig.root);
+      disposeKartVisualRig(rig);
+    }
+    this.kartRigs.clear();
+    this.weaponVisuals.clearPools();
+    if (this.builtMap) {
+      this.scene.remove(this.builtMap.group);
+      this.builtMap.dispose();
+      this.builtMap = null;
+      this.currentMapId = null;
+    }
+  }
+
   renderShowcase(loadout: KartLoadout, playerName: string, timeSec: number, dt: number, isGarage: boolean): void {
+    if (this.contextLost) return;
     this.resizeIfNeeded();
     const key = JSON.stringify(loadout) + '|' + playerName;
     const canvas = this.renderer.domElement;
@@ -503,19 +572,8 @@ export class ArenaRenderer {
     if (still && this.lastShowcaseKey === showcaseKey) return;
     this.lastShowcaseKey = showcaseKey;
     if (!this.showroom.visible) {
-      this.particles.clear();
-      for (const ring of this.shockRings) {
-        this.scene.remove(ring.group);
-        ring.ringMat.dispose();
-        ring.arcMat.dispose();
-      }
-      for (const scorch of this.scorches) {
-        this.scene.remove(scorch.mesh);
-        scorch.mat.dispose();
-      }
-      this.shockRings.length = this.scorches.length = 0;
+      this.releaseMatchResources();
     }
-    if (this.builtMap) this.builtMap.group.visible = false;
     this.showroom.visible = true;
     this.groundEffects.group.visible = false;
     this.scene.fog = null;
@@ -573,6 +631,7 @@ export class ArenaRenderer {
     braking: boolean,
     frameTimeMs?: number
   ): void {
+    if (this.contextLost) return;
     this.lastShowcaseKey = '';
     if (typeof frameTimeMs === 'number' && this.isAdaptiveActive()) {
       const budgetMs = this.settings.fpsLimit > 0 ? 1000 / this.settings.fpsLimit : 1000 / 60;
@@ -890,6 +949,11 @@ export class ArenaRenderer {
     this.sharedArcGeo.dispose();
     this.sharedScorchGeo.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.handleWindowResize);
+      window.removeEventListener('orientationchange', this.handleWindowResize);
+    }
     for (const mesh of [this.boxCubes, this.boxRings]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
@@ -910,6 +974,7 @@ export class ArenaRenderer {
     this.particles.dispose();
     this.groundEffects.dispose();
     this.mysteryBoxTex.dispose();
+    this.renderer.state.reset();
     this.renderer.dispose();
   }
 }

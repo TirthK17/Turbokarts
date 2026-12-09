@@ -32,12 +32,58 @@ try {
       console.log(`${tier} ${mapId}: ${stats.drawCalls} calls / ${stats.triangles} triangles`);
     }
   }
+  // Phase 5 robustness checks: 10x map switch, leave match to menu, viewport/DPR change & context loss/restore
+  const leakCheck = await page.evaluate(async (mapList: string[]) => {
+    const h = (window as any).graphicsHarness;
+    h.setup('high', mapList[0]);
+    const menuBefore = h.menu();
+    // Prime all map slots & 20 kart textures across the catalog once, then measure 10 switches
+    for (const id of mapList) h.map(id);
+    const afterWarmup = h.map(mapList[0]);
+    for (let i = 0; i < 10; i++) {
+      h.map(mapList[i % mapList.length]);
+    }
+    const afterLoad10 = h.map(mapList[0]);
+    const menuAfter = h.menu();
+    h.map(mapList[0]);
+    const ctxLoss = await h.testContextLossAndRestore();
+    return { menuBefore, afterWarmup, afterLoad10, menuAfter, ctxLoss };
+  }, maps);
+  if (
+    leakCheck.afterLoad10.geometries !== leakCheck.afterWarmup.geometries ||
+    leakCheck.afterLoad10.textures !== leakCheck.afterWarmup.textures ||
+    leakCheck.afterLoad10.renderTargets !== leakCheck.afterWarmup.renderTargets
+  ) {
+    throw new Error(`Memory leak after 10 map switches: ${JSON.stringify(leakCheck)}`);
+  }
+  if (
+    leakCheck.menuAfter.geometries !== leakCheck.menuBefore.geometries ||
+    leakCheck.menuAfter.textures !== leakCheck.menuBefore.textures ||
+    leakCheck.menuAfter.renderTargets !== leakCheck.menuBefore.renderTargets
+  ) {
+    throw new Error(`Memory leak after leaving match to menu: ${JSON.stringify(leakCheck)}`);
+  }
+  if (
+    leakCheck.ctxLoss.supported &&
+    (leakCheck.ctxLoss.after.geometries > leakCheck.ctxLoss.before.geometries ||
+      leakCheck.ctxLoss.after.textures > leakCheck.ctxLoss.before.textures ||
+      leakCheck.ctxLoss.after.renderTargets !== leakCheck.ctxLoss.before.renderTargets ||
+      leakCheck.ctxLoss.afterMenu.geometries !== leakCheck.menuBefore.geometries ||
+      leakCheck.ctxLoss.afterMenu.textures !== leakCheck.menuBefore.textures)
+  ) {
+    throw new Error(`Context restore leaked GPU objects: ${JSON.stringify(leakCheck.ctxLoss)}`);
+  }
+  await page.setViewportSize({ width: 844, height: 390 });
+  const resized = await page.evaluate(() => { (window as any).graphicsHarness.draw(2); return (window as any).graphicsHarness.canvasSize(); });
+  if (resized.clientWidth !== 844 || resized.clientHeight !== 390 || Math.abs(resized.width - 844) > 2) {
+    throw new Error(`Canvas failed crisp resize: ${JSON.stringify(resized)}`);
+  }
   await page.evaluate(() => (window as any).graphicsHarness.dispose());
   const files = fs.readdirSync(path.join(root, 'apps/client/dist/assets')).filter(n => /\.(js|css)$/.test(n));
   const bundle = files.map(name => { const data = fs.readFileSync(path.join(root, 'apps/client/dist/assets', name)); return { name, bytes: data.length, gzip: gzipSync(data).length }; });
-  fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ renderer: 'Chromium SwiftShader (software)', fixture: '1280x720 DPR1, 20 stationary karts, 120 projectiles, seed77, 30 frames, chase camera', rows, bundle, errors, warnings }, null, 2));
+  fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ renderer: 'Chromium SwiftShader (software)', fixture: '1280x720 DPR1, 20 stationary karts, 120 projectiles, seed77, 30 frames, chase camera', rows, leakCheck, bundle, errors, warnings }, null, 2));
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log(`GRAPHICS PASS (${rows.length} tier/map combinations); report: ${out}`);
+  console.log(`GRAPHICS PASS (${rows.length} tier/map combinations + 10x switch, leave-match, context-loss & resize checks); report: ${out}`);
 } finally { await browser.close(); await vite.close(); }
 }
 main().catch(error => { console.error(error); process.exit(1); });

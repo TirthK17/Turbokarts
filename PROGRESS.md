@@ -1,7 +1,68 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Graphics replacement and follow-up menu/HUD/settings improvements complete, 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Completed sequentially at the user's request. The imported art/renderer remains the foundation; the earlier graphics pipeline has not been reinstated wholesale. Physical-device, hardware GPU, and live WAN verification remain outstanding.
+**v0.2.0 — Targeted Lightweight Graphics Upgrade (Phases 1–5) complete, 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Built incrementally on top of the imported Three.js renderer and 7 arenas with zero gameplay, physics, netcode, or server changes. Physical-device phone frame pacing, multi-vendor hardware GPUs, real monitor DPR moves, and long-session endurance remain unverified locally (software SwiftShader WebGL was used in headless browser tests).
+
+## Targeted Lightweight Graphics Upgrade (Phases 1–5)
+- **Phase 1 (`9173b2e`) — Adaptive Resolution & Frame-Time Safety**:
+  - Added `apps/client/src/rendering/AdaptiveResolution.ts` (1s rolling window, hysteresis step-down `0.05-0.10` to `0.6` floor after `2s` over `1.15x` budget, step-up after `5s` under `0.8x` budget, cooldown `>=2s`, warm-up/resize/map-load/hidden-tab spike suspension).
+  - Wired into `ArenaRenderer.ts`, `App.tsx` (visibility suspend), and `GameSessionController.ts` (`frameTimeMs`, throttled `renderStats`). Added `adaptiveResolution` and `showRenderStats` settings (`packages/shared/src/config.ts`, `settingsMigration.ts`, `settingsHelpers.ts`, `gameStore.ts`, `SettingsModal.tsx`, `GameHud.tsx`). Removed per-frame `Vector3`/`Set` allocations in `updateChaseCamera`/`renderMatch`, and cleared `lastShowcaseKey` only on visual setting changes (`applySettings`).
+- **Phase 2 (`66f46e0`) — Soft Sprite Particles**:
+  - Rewrote `apps/client/src/rendering/ParticleSystem.ts` internals while keeping the public API unchanged (`emit`, `emitBurst`, `update`, `clear`, `dispose` + optional trailing `kind: 'spark' | 'smoke' | 'fire'`).
+  - Uses one 64x64 procedural radial-gradient sprite texture across 2 camera-facing `InstancedBufferGeometry` layers (`AdditiveBlending` for `spark`/`fire`, `NormalBlending` for `smoke`; at most 2 draw calls total, 0 when empty), alpha/size curves, tier budgets (`200` Low, `450` Medium, `720` High) with oldest eviction, smaller Low sizes, and `reducedMotion` caps.
+- **Phase 3 (`425acae`) — Lightweight Real Bloom (`GlowPass.ts`)**:
+  - Added `apps/client/src/rendering/GlowPass.ts`: half-res `HalfFloatType` capture, thresholded bright pass, quarter-res separable 9-tap blur, and single composite pass with deferred final tone mapping + sRGB output (mathematically matching base output when glow strength is `0`). Per-map strength/threshold avoids washout on bright maps; hardware WebGL2 uses `samples: 2`, software renderers use `samples: 0`.
+  - Runs only on High/Ultra when `bloom` (renamed UI label: **Glow**) is enabled; falls back to `boxRings` on Low/Medium, unsupported float render-target extensions, render exceptions (single `console.warn`), or sustained `overloadedAtFloor`.
+- **Phase 4 (`1d6645c`) — Tight Shadows, Blob Fallback, Procedural Sky & Material Batching**:
+  - Replaced `PCFSoftShadowMap` with `THREE.PCFShadowMap` (tiered `off` Low, `1024` Medium, `2048` High/Ultra), `56 m x 56 m` follow frustum with `computeTexelSnappedShadowTarget()` (including locked Z depth step) and `normalBias = 0.04` / `bias = -0.0002`.
+  - Pooled instanced blob shadows in `KartGroundEffects.ts` cover all alive karts on Low (+1 draw call) and out-of-frustum karts when shadows are enabled.
+  - Added procedural horizon-blended sky dome gradient (`clamp(vWorldPos.y / 220.0, 0.0, 1.0)`) matched to `scene.fog` (`map.skyHorizon`), floor texture mipmaps + anisotropy up to `4`, shared `MeshLambertMaterial` on matte Low/Medium meshes, merged clouds (`36 -> 1`), batched static arena geometry by `(material, castShadow, receiveShadow, hasUv)`, merged kart wheel spokes (`KartMeshFactory.ts`), and `sameLoadoutFields()` comparison instead of `JSON.stringify`.
+- **Phase 5 — Leak Checks, Context Loss & Robustness Fixes**:
+  - Added `releaseMatchResources()` when returning to menu (`renderShowcase`), `clearPools()` + reusable `seenIds` `Set` in `WeaponVisuals.ts`, fixed independent `custom` preset toggles (`Glow`, shadows, environment detail), added `resize`/`orientationchange` DPR handling and `webglcontextlost`/`webglcontextrestored` recovery (`onContextRestored` callback in `App.tsx`), exposed `renderTargets` in `getDiagnostics()`, and added `renderer.state.reset()` before `renderer.dispose()` (eliminated all 42 baseline `texImage3D: FLIP_Y or PREMULTIPLY_ALPHA` warnings).
+  - Bugs fixed across Phases 1–5: Three.js r187 `PCFSoftShadowMap` deprecation warning, 42 `texImage3D: FLIP_Y or PREMULTIPLY_ALPHA` teardown warnings, E2E static showcase race from `lastShowcaseKey` reset on `fpsLimit`, `custom` preset toggle overrides (`bloom`/shadows/`environmentDetail`), per-frame camera/kart-set/JSON allocations, and multi-pass `GlowPass` `renderer.info` draw/triangle accounting.
+
+### Verified Checks (Phase 5 Final Run)
+- `npm run build`: PASS (`vite v8.4.1`, `@tka/shared`, `@tka/simulation`, `@tka/client`, `@tka/server`).
+- `npm run typecheck`: PASS across all 4 workspaces (`@tka/shared`, `@tka/simulation`, `@tka/client`, `@tka/server`).
+- `npm test` (`node --test tests/physics.test.cjs && vitest run`): PASS — `8/8` legacy physics tests + `76/76` Vitest tests across `17` test files (`glow_pass.test.ts` 3, `phase4_ui.test.ts` 7, `imported_graphics.test.ts` 5, `simulation.test.ts` 7, `latency_and_maps.test.ts` 5, `phase3_bugs.test.ts` 9, `rounds.test.ts` 3, `phase2_weapons.test.ts` 3, `phase4_shadows_sky.test.ts` 3, `adaptive_resolution.test.ts` 6, `settings_migration.test.ts` 3, `phase5_robustness.test.ts` 2, `frame_clock.test.ts` 5, `expansion_maps.test.ts` 6, `phase1_netcode.test.ts` 4, `full_match_20.test.ts` 1, `room.test.ts` 4).
+- `npm run test:e2e` (`tsx scripts/run-e2e.ts`): PASS (desktop menu/garage/offline drive/pause, preset switching + reset + FPS + reduced motion, all 7 arenas offline drive on High, mobile portrait/landscape touch + safe areas, private invite + 2-player multiplayer + reload reconnect + rematch).
+- `npm run test:graphics -- phase5` (`tsx scripts/graphics-e2e.ts phase5`, Chromium SwiftShader software WebGL2, 1280x720 DPR 1, 20 stationary karts, 120 projectiles, 30 frames): PASS — 21/21 tier/map renders (`errors: []`), 10x map switch exact match (`afterWarmup === afterLoad10`: `450` geometries, `31` textures, `5` renderTargets, `28` programs), leave match exact cleanup (`menuBefore === menuAfter === afterMenu`: `70` geometries, `10` textures, `5` renderTargets, `23` programs), `WEBGL_lose_context` recovery (`supported: true`, `0` uncaught errors; synthetic context-loss test logs Three.js/ANGLE `delete`/`deleteVertexArray` warnings for pre-loss handles), and crisp `844x390` resize.
+
+### Before / After Draw Calls & Triangles (SwiftShader Software WebGL2, 20 Karts, 120 Projectiles)
+| Tier | Map | Baseline (Calls / Tris) | Phase 5 (Calls / Tris) | Delta |
+|---|---|---|---|---|
+| low | ember_island | 860 / 109,732 | 701 / 109,700 | -159 calls / -32 tris |
+| low | alpine_rush | 873 / 109,174 | 703 / 109,434 | -170 calls / +260 tris |
+| low | tropical_turbo_bay | 1,103 / 128,584 | 814 / 128,460 | -289 calls / -124 tris |
+| low | neon_metro | 1,019 / 126,756 | 809 / 126,632 | -210 calls / -124 tris |
+| low | canyon_chaos | 1,014 / 127,240 | 806 / 127,212 | -208 calls / -28 tris |
+| low | cosmic_circuit | 1,007 / 126,344 | 804 / 126,220 | -203 calls / -124 tris |
+| low | candy_kingdom | 1,016 / 127,924 | 809 / 127,800 | -207 calls / -124 tris |
+| medium | ember_island | 1,123 / 211,052 | 763 / 134,192 | -360 calls / -76,860 tris |
+| medium | alpine_rush | 1,144 / 210,298 | 763 / 135,038 | -381 calls / -75,260 tris |
+| medium | tropical_turbo_bay | 1,454 / 231,400 | 875 / 153,062 | -579 calls / -78,338 tris |
+| medium | neon_metro | 1,278 / 227,684 | 864 / 149,590 | -414 calls / -78,094 tris |
+| medium | canyon_chaos | 1,269 / 228,636 | 858 / 150,762 | -411 calls / -77,874 tris |
+| medium | cosmic_circuit | 1,257 / 226,848 | 856 / 148,914 | -401 calls / -77,934 tris |
+| medium | candy_kingdom | 1,276 / 230,528 | 867 / 154,446 | -409 calls / -76,082 tris |
+| high | ember_island | 1,124 / 213,592 | 768 / 136,016 | -356 calls / -77,576 tris |
+| high | alpine_rush | 1,145 / 212,694 | 768 / 136,862 | -377 calls / -75,832 tris |
+| high | tropical_turbo_bay | 1,455 / 233,832 | 881 / 154,886 | -574 calls / -78,946 tris |
+| high | neon_metro | 1,279 / 230,260 | 871 / 151,414 | -408 calls / -78,846 tris |
+| high | canyon_chaos | 1,270 / 231,176 | 863 / 152,586 | -407 calls / -78,590 tris |
+| high | cosmic_circuit | 1,258 / 229,532 | 861 / 150,738 | -397 calls / -78,794 tris |
+| high | candy_kingdom | 1,277 / 233,068 | 871 / 155,006 | -406 calls / -78,062 tris |
+
+### Bundle Size Change (`baseline/report.json` -> `phase5/report.json`)
+- `index.css`: `56,496 B` (`10,336 B` gzip) -> `56,659 B` (`10,382 B` gzip) (`+163 B` / `+46 B` gzip)
+- `index.js`: `494,188 B` (`142,977 B` gzip) -> `517,669 B` (`149,657 B` gzip) (`+23,481 B` / `+6,680 B` gzip)
+- `react.js`: `218,795 B` (`67,692 B` gzip) -> `218,795 B` (`67,692 B` gzip) (`0 B`)
+- `rolldown-runtime.js`: `590 B` (`356 B` gzip) -> `590 B` (`356 B` gzip) (`0 B`)
+- `three.js`: `587,052 B` (`146,082 B` gzip) -> `589,288 B` (`146,350 B` gzip) (`+2,236 B` / `+268 B` gzip)
+- Total client assets delta: `+25,880 B` (`+6,994 B` gzip).
+
+### Previous Milestone Note
+Previously (`6d1bc44`): graphics replacement and follow-up menu/HUD/settings improvements completed inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`.
 
 ## Stage 2 — Improvements Applied to the Imported Graphics (2026-12-09)
 - Restored selectable 30/60/120/unlimited FPS limits, accessible selected presets, preset descriptions, live menu FPS and active quality feedback, and Reset to Recommended without resetting controls, audio, frame cap or reduced-motion preferences. FrameClock's refresh-rate cadence and tab-resume behavior remain intact.
@@ -128,6 +189,7 @@
 - **20-Client WebSocket Load Test (`npx tsx scripts/load-test-20.ts --duration=20`)**: Passed in 21.1s (`matchCompleted=true`, 21st client rejected, `8672` snapshots, `avgTickMs=0.136`, `maxTickMs=0.933`, `RSS=183.6MB`, `errors=0`).
 
 ## Pending / Partially Verified Items
+- **Real-device GPUs, physical phone frame rate, DPR moves & long sessions**: Desktop hardware GPUs (NVIDIA/AMD/Intel/Apple), physical mid-range phone `>= 30 fps` / desktop `60 fps` frame pacing, OS window drag across monitors with different `devicePixelRatio` values, and long multi-hour soak sessions could not be verified on physical hardware; automated graphics and Playwright tests ran under headless Chromium SwiftShader software WebGL.
 - **Real-device touch & physical frame rates**: Physical Android/iOS touch controls, portrait/landscape phone ergonomics, mid-range phone `>= 30 fps`, and desktop hardware GPU `60 fps` could not be measured on real devices; Chromium Playwright tests (`npm run test:e2e`, `npm run test:perf`) ran under headless software SwiftShader (`GL="WebKit WebGL"`).
 - **Real-world WAN network conditions**: Multiplayer smoothness was verified locally through the WebSocket lag/jitter/loss test proxy (`80 ms` downlink, `30 ms` jitter, `2%` packet loss) and local 2-browser E2E, not across live public internet paths, mobile cellular networks, or geographically distributed players.
 - **Live deployment & post-update full soak**: Docker build/run, clean-install validation in an empty checkout, live multi-instance deployment after `v0.2.0` changes, and a fresh full `600s` 20-client WebSocket soak on the `30 Hz` build were not run locally (Docker is unavailable here). The `tests/performance/full_match_20.test.ts` Vitest deterministic 600s simulation and `tests/multiplayer/room.test.ts` 20-client server test still pass.

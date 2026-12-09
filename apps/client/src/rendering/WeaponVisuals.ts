@@ -646,6 +646,7 @@ export class WeaponVisualPool {
   private readonly meteorMarkers = new Map<string, { ring: THREE.Mesh; shadow: THREE.Mesh }>();
   private readonly meteorMarkerPool: Array<{ ring: THREE.Mesh; shadow: THREE.Mesh }> = [];
   private readonly prevProjIds = new Set<string>();
+  private readonly seenIds = new Set<string>();
 
   // Instanced batches for repeated small bolts & pellets (capacity 128)
   private readonly instCapacity = 128;
@@ -699,6 +700,22 @@ export class WeaponVisualPool {
     this.meteorMarkers.clear();
   }
 
+  /** Releases pooled projectile groups & markers when returning to menu cleanly. */
+  clearPools(): void {
+    this.hideAll();
+    this.prevProjIds.clear();
+    for (const list of this.pools.values()) {
+      for (const g of list) {
+        this.scene.remove(g);
+      }
+      list.length = 0;
+    }
+    for (const marker of this.meteorMarkerPool) {
+      this.scene.remove(marker.ring, marker.shadow);
+    }
+    this.meteorMarkerPool.length = 0;
+  }
+
   private acquireGroup(weaponId: WeaponId): WeaponVisualGroup {
     const freeList = this.pools.get(weaponId);
     const reused = freeList?.pop();
@@ -742,7 +759,8 @@ export class WeaponVisualPool {
     particles: ParticleSystem
   ): void {
     const map = MAPS[snapshot.mapId];
-    const seenIds = new Set<string>();
+    this.seenIds.clear();
+    const seenIds = this.seenIds;
     const emitTrails = settings.particles !== 'low';
     this.trailAcc += dt;
     const emitTrailNow = emitTrails && this.trailAcc >= (settings.particles === 'medium' ? 0.05 : 0.025);

@@ -44,6 +44,20 @@ Object.assign(window, { graphicsHarness: {
   settings(patch: Partial<GameSettings>) { settings = { ...settings, ...patch }; renderer.applySettings(settings); return draw(3); },
   draw,
   menu() { renderer.renderShowcase(DEFAULT_LOADOUT, 'Graphics', 10, 1 / 60, false); return renderer.getDiagnostics(); },
+  canvasSize() { return { width: canvas.width, height: canvas.height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight }; },
+  async testContextLossAndRestore() {
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_lose_context');
+    if (!ext) return { supported: false };
+    const before = draw(5);
+    ext.loseContext();
+    await new Promise((r) => setTimeout(r, 80));
+    ext.restoreContext();
+    await new Promise((r) => setTimeout(r, 80));
+    const after = draw(5);
+    const afterMenu = this.menu();
+    return { supported: true, before, after, afterMenu };
+  },
   dispose() { renderer.dispose(); },
   info() { return renderer.getDiagnostics(); },
 } });

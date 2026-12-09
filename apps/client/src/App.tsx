@@ -82,12 +82,19 @@ export function App() {
     window.addEventListener('keydown', unlockAudio, { once: true });
 
     try {
-      const renderer = new ArenaRenderer(canvas, useGameStore.getState().settings, () => {
-        useGameStore.getState().setErrorModal({
-          title: 'Graphics Context Lost',
-          message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or reload the page.',
-        });
-      });
+      const renderer = new ArenaRenderer(
+        canvas,
+        useGameStore.getState().settings,
+        () => {
+          useGameStore.getState().setErrorModal({
+            title: 'Graphics Context Lost',
+            message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or wait for automatic restore.',
+          });
+        },
+        () => {
+          useGameStore.getState().setErrorModal(null);
+        }
+      );
       rendererRef.current = renderer;
       controller.attachRenderer(renderer);
     } catch (err) {
