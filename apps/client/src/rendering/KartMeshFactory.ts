@@ -76,6 +76,7 @@ export interface KartVisualRig {
   nameTex: THREE.Texture;
   lastHpText: string;
   lastShieldHp: number;
+  lastAlive: boolean;
   shieldPulseTimer: number;
   spinAngle: number;
   bodyMaterials: THREE.Material[];
@@ -597,6 +598,7 @@ export function buildKartVisualRig(
     nameTex,
     lastHpText: '',
     lastShieldHp: 0,
+    lastAlive: true,
     shieldPulseTimer: 0,
     spinAngle: 0,
     bodyMaterials,
@@ -651,6 +653,7 @@ export function updateKartVisualRig(
     rig.shieldPulseTimer = 0.24;
   }
   rig.lastShieldHp = snap.shieldHp;
+  rig.lastAlive = snap.alive;
   rig.shieldPulseTimer = Math.max(0, rig.shieldPulseTimer - dt);
 
   rig.shieldDome.visible = snap.shieldHp > 0 || snap.spawnProtection > 0;

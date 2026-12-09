@@ -9,7 +9,7 @@ import {
   type WeaponId,
 } from '@tka/shared';
 import { sampleGroundHeight } from '@tka/simulation';
-import type { ParticleSystem } from './ParticleSystem.js';
+import type { ParticleSystem, PooledRibbonTrails } from './ParticleSystem.js';
 
 export interface WeaponVisualUpdateOpts {
   timeSec?: number;
@@ -624,6 +624,7 @@ export class WeaponVisualPool {
   private readonly meteorMarkers = new Map<string, { ring: THREE.Mesh; shadow: THREE.Mesh }>();
   private readonly meteorMarkerPool: Array<{ ring: THREE.Mesh; shadow: THREE.Mesh }> = [];
   private readonly prevProjIds = new Set<string>();
+  private readonly seenIdsScratch = new Set<string>();
 
   // Instanced batches for repeated small bolts & pellets (capacity 128)
   private readonly instCapacity = 128;
@@ -717,13 +718,15 @@ export class WeaponVisualPool {
     dt: number,
     timeSec: number,
     settings: GameSettings,
-    particles: ParticleSystem
+    particles: ParticleSystem,
+    ribbons?: PooledRibbonTrails
   ): void {
     const map = MAPS[snapshot.mapId];
-    const seenIds = new Set<string>();
-    const emitTrails = settings.particles !== 'low';
+    const seenIds = this.seenIdsScratch;
+    seenIds.clear();
+    const emitTrails = settings.particles !== 'low' && particles.getBudget() > 150;
     this.trailAcc += dt;
-    const emitTrailNow = emitTrails && this.trailAcc >= (settings.particles === 'medium' ? 0.05 : 0.025);
+    const emitTrailNow = emitTrails && this.trailAcc >= (particles.getBudget() <= 400 ? 0.055 : 0.028);
     if (emitTrailNow) this.trailAcc = 0;
 
     let pulseCount = 0;
@@ -733,11 +736,11 @@ export class WeaponVisualPool {
       seenIds.add(p.id);
       const isNew = !this.prevProjIds.has(p.id);
 
-      // Muzzle flash once when a new projectile spawns
-      if (isNew && emitTrails) {
+      // Pooled muzzle flash once when a new projectile spawns
+      if (isNew && particles.getBudget() > 0) {
         const def = WEAPONS[p.weaponId];
-        const count = p.weaponId === 'turbo_rocket' || p.weaponId === 'meteor_orb' ? 6 : 3;
-        particles.emitBurst(p.x, p.y, p.z, def.accentColor, count, 7, 0.35);
+        const spd = Math.hypot(p.vx, p.vy, p.vz) || 1;
+        particles.emitMuzzleFlash(p.x, p.y, p.z, p.vx / spd, p.vy / spd, p.vz / spd, def.accentColor);
       }
 
       if (p.weaponId === 'pulse_blaster') {
@@ -836,13 +839,25 @@ export class WeaponVisualPool {
         marker.ring.scale.setScalar(pulse);
       }
 
-      // Per-weapon particle trails
+      // Pooled quad-strip ribbon trail (disabled cleanly on Low) + per-weapon particle accents
+      if (ribbons?.isEnabled()) {
+        if (p.weaponId === 'turbo_rocket') {
+          ribbons.touch(p.id, p.x, p.y, p.z, '#fb923c', 0.28);
+        } else if (p.weaponId === 'seeker_orb') {
+          ribbons.touch(p.id, p.x, p.y, p.z, '#d946ef', 0.24);
+        } else if (p.weaponId === 'frost_pulse') {
+          ribbons.touch(p.id, p.x, p.y, p.z, '#7dd3fc', 0.24);
+        } else if (p.weaponId === 'meteor_orb') {
+          ribbons.touch(p.id, p.y > 0 ? p.x : p.x, p.y, p.z, '#f97316', 0.44);
+        }
+      }
+
       if (emitTrailNow) {
         const yaw = Math.atan2(p.vx, p.vz);
         const sx = Math.sin(yaw);
         const sz = Math.cos(yaw);
         if (p.weaponId === 'turbo_rocket') {
-          particles.emit(
+          particles.emitSmokeTrail(
             p.x - sx * 1.15,
             p.y,
             p.z - sz * 1.15,
@@ -850,9 +865,7 @@ export class WeaponVisualPool {
             0.9,
             -sz * 2 + (Math.random() - 0.5) * 1.4,
             '#e2e8f0',
-            0.46,
-            0.55,
-            -0.8
+            0.52
           );
         } else if (p.weaponId === 'seeker_orb') {
           const spiral = entry.age * 16;
@@ -860,7 +873,7 @@ export class WeaponVisualPool {
           const cz = -Math.sin(yaw);
           const ox = Math.cos(spiral) * 0.36;
           const oy = Math.sin(spiral) * 0.36;
-          particles.emit(
+          particles.emitSmokeTrail(
             p.x - sx * 0.7 + cx * ox,
             p.y + oy,
             p.z - sz * 0.7 + cz * ox,
@@ -868,38 +881,22 @@ export class WeaponVisualPool {
             0.5,
             0,
             '#e879f9',
-            0.34,
-            0.45,
-            0
+            0.4
           );
         } else if (p.weaponId === 'frost_pulse') {
-          particles.emit(
-            p.x - sx * 0.6 + (Math.random() - 0.5) * 0.4,
-            p.y + (Math.random() - 0.5) * 0.3,
-            p.z - sz * 0.6 + (Math.random() - 0.5) * 0.4,
-            -sx * 1.2,
-            0.3,
-            -sz * 1.2,
-            '#bae6fd',
-            0.42,
-            0.55,
-            0.5
-          );
+          particles.emitFreezeShards(p.x - sx * 0.6, p.y, p.z - sz * 0.6, 1);
         } else if (p.weaponId === 'meteor_orb') {
-          particles.emit(
+          particles.emitBoostFlame(
             p.x - sx * 1.2,
             p.y + 0.25,
             p.z - sz * 1.2,
             (Math.random() - 0.5) * 2.5,
             1.4,
             (Math.random() - 0.5) * 2.5,
-            '#fb923c',
-            0.65,
-            0.5,
-            -1.5
+            '#fb923c'
           );
         } else if (p.weaponId === 'bubble_bomb' && Math.random() < 0.45) {
-          particles.emit(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.24, 0.4, -1.2);
+          particles.emitSmokeTrail(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.28);
         }
       }
     }
