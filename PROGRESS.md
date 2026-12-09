@@ -17,9 +17,14 @@
   - Replaced `PCFSoftShadowMap` with `THREE.PCFShadowMap` (tiered `off` Low, `1024` Medium, `2048` High/Ultra), `56 m x 56 m` follow frustum with `computeTexelSnappedShadowTarget()` (including locked Z depth step) and `normalBias = 0.04` / `bias = -0.0002`.
   - Pooled instanced blob shadows in `KartGroundEffects.ts` cover all alive karts on Low (+1 draw call) and out-of-frustum karts when shadows are enabled.
   - Added procedural horizon-blended sky dome gradient (`clamp(vWorldPos.y / 220.0, 0.0, 1.0)`) matched to `scene.fog` (`map.skyHorizon`), floor texture mipmaps + anisotropy up to `4`, shared `MeshLambertMaterial` on matte Low/Medium meshes, merged clouds (`36 -> 1`), batched static arena geometry by `(material, castShadow, receiveShadow, hasUv)`, merged kart wheel spokes (`KartMeshFactory.ts`), and `sameLoadoutFields()` comparison instead of `JSON.stringify`.
-- **Phase 5 — Leak Checks, Context Loss & Robustness Fixes**:
+- **Phase 5 (`1ab7c6b`) — Leak Checks, Context Loss & Robustness Fixes**:
   - Added `releaseMatchResources()` when returning to menu (`renderShowcase`), `clearPools()` + reusable `seenIds` `Set` in `WeaponVisuals.ts`, fixed independent `custom` preset toggles (`Glow`, shadows, environment detail), added `resize`/`orientationchange` DPR handling and `webglcontextlost`/`webglcontextrestored` recovery (`onContextRestored` callback in `App.tsx`), exposed `renderTargets` in `getDiagnostics()`, and added `renderer.state.reset()` before `renderer.dispose()` (eliminated all 42 baseline `texImage3D: FLIP_Y or PREMULTIPLY_ALPHA` warnings).
   - Bugs fixed across Phases 1–5: Three.js r187 `PCFSoftShadowMap` deprecation warning, 42 `texImage3D: FLIP_Y or PREMULTIPLY_ALPHA` teardown warnings, E2E static showcase race from `lastShowcaseKey` reset on `fpsLimit`, `custom` preset toggle overrides (`bloom`/shadows/`environmentDetail`), per-frame camera/kart-set/JSON allocations, and multi-pass `GlowPass` `renderer.info` draw/triangle accounting.
+- **Post-Playtest Visual & Accessibility Fixes**:
+  - Framed the Garage header in a dark translucent badge (`GarageScreen.tsx`) so `"COSMETIC GARAGE / CUSTOMIZE YOUR KART / Drag the 3D showcase..."` stays crisp over rotating neon showroom beams.
+  - Inset ramp spans/widths (`MapMeshBuilder.ts`), offset bridge decks by `-8 mm`, seated border strips flush on deck tops, and inset rails so bridge/ramp/platform seams across all 7 arenas show zero z-fighting.
+  - Resized/positioned the `galaxy_rocket`/`ocean_cruiser` nose cone (`KartMeshFactory.ts`) cleanly above the front bumper and clear of headlights.
+  - Added `id`, `name`, and `<label>` associations on Garage, Menu, and Settings form controls (`GarageScreen.tsx`, `MainMenuScreen.tsx`, `SettingsModal.tsx`).
 
 ### Verified Checks (Phase 5 Final Run)
 - `npm run build`: PASS (`vite v8.4.1`, `@tka/shared`, `@tka/simulation`, `@tka/client`, `@tka/server`).
@@ -31,22 +36,22 @@
 ### Before / After Draw Calls & Triangles (SwiftShader Software WebGL2, 20 Karts, 120 Projectiles)
 | Tier | Map | Baseline (Calls / Tris) | Phase 5 (Calls / Tris) | Delta |
 |---|---|---|---|---|
-| low | ember_island | 860 / 109,732 | 701 / 109,700 | -159 calls / -32 tris |
-| low | alpine_rush | 873 / 109,174 | 703 / 109,434 | -170 calls / +260 tris |
+| low | ember_island | 860 / 109,732 | 700 / 109,376 | -160 calls / -356 tris |
+| low | alpine_rush | 873 / 109,174 | 702 / 109,110 | -171 calls / -64 tris |
 | low | tropical_turbo_bay | 1,103 / 128,584 | 814 / 128,460 | -289 calls / -124 tris |
 | low | neon_metro | 1,019 / 126,756 | 809 / 126,632 | -210 calls / -124 tris |
 | low | canyon_chaos | 1,014 / 127,240 | 806 / 127,212 | -208 calls / -28 tris |
 | low | cosmic_circuit | 1,007 / 126,344 | 804 / 126,220 | -203 calls / -124 tris |
 | low | candy_kingdom | 1,016 / 127,924 | 809 / 127,800 | -207 calls / -124 tris |
-| medium | ember_island | 1,123 / 211,052 | 763 / 134,192 | -360 calls / -76,860 tris |
-| medium | alpine_rush | 1,144 / 210,298 | 763 / 135,038 | -381 calls / -75,260 tris |
+| medium | ember_island | 1,123 / 211,052 | 762 / 133,868 | -361 calls / -77,184 tris |
+| medium | alpine_rush | 1,144 / 210,298 | 762 / 134,714 | -382 calls / -75,584 tris |
 | medium | tropical_turbo_bay | 1,454 / 231,400 | 875 / 153,062 | -579 calls / -78,338 tris |
 | medium | neon_metro | 1,278 / 227,684 | 864 / 149,590 | -414 calls / -78,094 tris |
 | medium | canyon_chaos | 1,269 / 228,636 | 858 / 150,762 | -411 calls / -77,874 tris |
 | medium | cosmic_circuit | 1,257 / 226,848 | 856 / 148,914 | -401 calls / -77,934 tris |
 | medium | candy_kingdom | 1,276 / 230,528 | 867 / 154,446 | -409 calls / -76,082 tris |
-| high | ember_island | 1,124 / 213,592 | 768 / 136,016 | -356 calls / -77,576 tris |
-| high | alpine_rush | 1,145 / 212,694 | 768 / 136,862 | -377 calls / -75,832 tris |
+| high | ember_island | 1,124 / 213,592 | 767 / 135,692 | -357 calls / -77,900 tris |
+| high | alpine_rush | 1,145 / 212,694 | 767 / 136,538 | -378 calls / -76,156 tris |
 | high | tropical_turbo_bay | 1,455 / 233,832 | 881 / 154,886 | -574 calls / -78,946 tris |
 | high | neon_metro | 1,279 / 230,260 | 871 / 151,414 | -408 calls / -78,846 tris |
 | high | canyon_chaos | 1,270 / 231,176 | 863 / 152,586 | -407 calls / -78,590 tris |
@@ -55,11 +60,11 @@
 
 ### Bundle Size Change (`baseline/report.json` -> `phase5/report.json`)
 - `index.css`: `56,496 B` (`10,336 B` gzip) -> `56,659 B` (`10,382 B` gzip) (`+163 B` / `+46 B` gzip)
-- `index.js`: `494,188 B` (`142,977 B` gzip) -> `517,669 B` (`149,657 B` gzip) (`+23,481 B` / `+6,680 B` gzip)
+- `index.js`: `494,188 B` (`142,977 B` gzip) -> `518,942 B` (`150,036 B` gzip) (`+24,754 B` / `+7,059 B` gzip)
 - `react.js`: `218,795 B` (`67,692 B` gzip) -> `218,795 B` (`67,692 B` gzip) (`0 B`)
 - `rolldown-runtime.js`: `590 B` (`356 B` gzip) -> `590 B` (`356 B` gzip) (`0 B`)
 - `three.js`: `587,052 B` (`146,082 B` gzip) -> `589,288 B` (`146,350 B` gzip) (`+2,236 B` / `+268 B` gzip)
-- Total client assets delta: `+25,880 B` (`+6,994 B` gzip).
+- Total client assets delta: `+27,153 B` (`+7,373 B` gzip).
 
 ### Previous Milestone Note
 Previously (`6d1bc44`): graphics replacement and follow-up menu/HUD/settings improvements completed inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`.

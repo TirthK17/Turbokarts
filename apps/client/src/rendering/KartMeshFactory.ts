@@ -133,14 +133,15 @@ export function buildKartVisualRig(
   hullMesh.receiveShadow = true;
   bodyGroup.add(hullMesh);
 
-  // Sloped front nose cone
+  // Sloped front nose cone (seated above bumper line so rocket hulls stay clear of headlights/bumper)
   const noseGeo = isRocket
-    ? new THREE.ConeGeometry(0.68, 1.1, 12)
+    ? new THREE.ConeGeometry(0.46, 0.82, 12)
     : new RoundedBoxGeometry(1.26, 0.32, 0.92, 2, 0.12);
   const noseMesh = new THREE.Mesh(noseGeo, mainMat);
   if (isRocket) {
     noseMesh.rotation.x = Math.PI / 2;
-    noseMesh.position.set(0, 0.68, 1.35);
+    noseMesh.scale.set(1, 1, 0.68);
+    noseMesh.position.set(0, 0.74, 1.12);
   } else {
     noseMesh.rotation.x = 0.24;
     noseMesh.position.set(0, 0.72, 0.92);

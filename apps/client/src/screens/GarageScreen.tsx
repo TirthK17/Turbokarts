@@ -42,8 +42,8 @@ export function GarageScreen({ rendererRef }: Props) {
         dragging.current = false;
       }}
     >
-      <div className="garage-panel flex items-center justify-between">
-        <div>
+      <div className="garage-panel flex items-start justify-between gap-4">
+        <div className="rounded-2xl border border-cyan-400/25 bg-slate-950/80 px-4 py-3 backdrop-blur-md shadow-lg">
           <div className="text-[11px] font-black tracking-widest text-cyan-400">COSMETIC GARAGE</div>
           <h2 className="text-2xl sm:text-3xl font-black italic text-white">CUSTOMIZE YOUR KART</h2>
           <p className="text-xs text-slate-300">Drag the 3D showcase to inspect. Balanced cosmetic builds.</p>
@@ -51,7 +51,7 @@ export function GarageScreen({ rendererRef }: Props) {
         <button
           type="button"
           onClick={() => setScreen('menu')}
-          className="rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950 shadow-lg"
+          className="shrink-0 rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950 shadow-lg"
         >
           BACK TO MENU
         </button>
@@ -132,6 +132,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">WHEELS</span>
             <select
+              id="garage-wheels"
+              name="garageWheels"
               value={loadout.wheels}
               onChange={(e) => updateLoadout({ wheels: e.target.value as WheelStyleId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"
@@ -146,6 +148,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">HELMET</span>
             <select
+              id="garage-helmet"
+              name="garageHelmet"
               value={loadout.helmet}
               onChange={(e) => updateLoadout({ helmet: e.target.value as HelmetStyleId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"
@@ -160,6 +164,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">DECAL</span>
             <select
+              id="garage-decal"
+              name="garageDecal"
               value={loadout.decal}
               onChange={(e) => updateLoadout({ decal: e.target.value as DecalId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"
@@ -174,6 +180,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">EXHAUST FX</span>
             <select
+              id="garage-exhaust"
+              name="garageExhaust"
               value={loadout.exhaust}
               onChange={(e) => updateLoadout({ exhaust: e.target.value as ExhaustStyleId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"
@@ -188,6 +196,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">ACCESSORY</span>
             <select
+              id="garage-accessory"
+              name="garageAccessory"
               value={loadout.accessory}
               onChange={(e) => updateLoadout({ accessory: e.target.value as AccessoryId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"
@@ -202,6 +212,8 @@ export function GarageScreen({ rendererRef }: Props) {
           <label>
             <span className="text-slate-400">VICTORY POSE</span>
             <select
+              id="garage-victory-pose"
+              name="garageVictoryPose"
               value={loadout.victoryPose}
               onChange={(e) => updateLoadout({ victoryPose: e.target.value as VictoryPoseId })}
               className="mt-1 w-full rounded-xl bg-slate-900 px-2.5 py-2 text-white"

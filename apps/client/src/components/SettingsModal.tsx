@@ -163,6 +163,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     Render Scale: {Math.round(settings.renderScale * 100)}%
                   </span>
                   <input
+                    id="settings-render-scale"
+                    name="renderScale"
                     type="range"
                     min="0.5"
                     max="1.5"
@@ -177,6 +179,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
                   <span className="text-xs font-bold text-slate-300">Field of View: {settings.fov}°</span>
                   <input
+                    id="settings-fov"
+                    name="fov"
                     type="range"
                     min="50"
                     max="90"
@@ -187,7 +191,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 </label>
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
                   <span className="text-xs font-bold text-slate-300">FPS Limit</span>
-                  <select aria-label="FPS Limit" value={settings.fpsLimit}
+                  <select id="settings-fps-limit" name="fpsLimit" aria-label="FPS Limit" value={settings.fpsLimit}
                     onChange={(e) => updateSettings({ fpsLimit: Number(e.target.value) as 0 | 30 | 60 | 120 })}
                     className="rounded-lg bg-slate-950 px-2 py-2 text-xs font-bold text-white">
                     <option value={0}>Display refresh rate</option>
@@ -202,6 +206,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
                   <span className="text-slate-300">Particles</span>
                   <select
+                    id="settings-particles"
+                    name="particles"
                     aria-label="Particles Quality"
                     value={settings.particles}
                     onChange={(e) =>
@@ -220,6 +226,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
                   <span className="text-slate-300">Water Quality</span>
                   <select
+                    id="settings-water-quality"
+                    name="waterQuality"
                     aria-label="Water Quality"
                     value={settings.waterQuality}
                     onChange={(e) =>
@@ -237,6 +245,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
                   <span className="text-slate-300">Environment Detail</span>
                   <select
+                    id="settings-environment-detail"
+                    name="environmentDetail"
                     aria-label="Environment Detail"
                     value={settings.environmentDetail}
                     onChange={(e) =>
@@ -271,6 +281,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     <div className="flex items-center justify-between gap-2">
                       <span>{label}</span>
                       <input
+                        id={`settings-${key}`}
+                        name={key}
                         type="checkbox"
                         aria-label={label}
                         checked={Boolean(settings[key])}
@@ -299,6 +311,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                   >
                     <span>{label}</span>
                     <input
+                      id={`settings-${key}`}
+                      name={key}
                       type="checkbox"
                       checked={Boolean(settings[key])}
                       onChange={(e) => updateSettings({ [key]: e.target.checked })}
@@ -319,11 +333,13 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
 
           {tab === 'controls' && (
             <>
-              <label className="flex items-center gap-3 text-sm font-bold"><input type="checkbox" checked={settings.mouseFire} onChange={e => updateSettings({ mouseFire: e.target.checked })} /> Fire with left mouse button</label>
+              <label className="flex items-center gap-3 text-sm font-bold"><input id="settings-mouse-fire" name="mouseFire" type="checkbox" checked={settings.mouseFire} onChange={e => updateSettings({ mouseFire: e.target.checked })} /> Fire with left mouse button</label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-xl bg-slate-800/60 p-3">
-                  <div className="text-xs font-bold text-slate-300">INPUT DEVICE MODE</div>
+                <label className="block rounded-xl bg-slate-800/60 p-3">
+                  <span className="block text-xs font-bold text-slate-300">INPUT DEVICE MODE</span>
                   <select
+                    id="settings-control-scheme"
+                    name="controlScheme"
                     value={settings.controlScheme}
                     onChange={(e) => updateSettings({ controlScheme: e.target.value as typeof settings.controlScheme })}
                     className="mt-1.5 w-full rounded-lg bg-slate-950 px-3 py-2 text-xs font-bold text-white"
@@ -333,11 +349,13 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     <option value="touch">Always Show Touch Controls</option>
                     <option value="gamepad">Gamepad Priority</option>
                   </select>
-                </div>
+                </label>
 
-                <div className="rounded-xl bg-slate-800/60 p-3">
-                  <div className="text-xs font-bold text-slate-300">TOUCH JOYSTICK STYLE</div>
+                <label className="block rounded-xl bg-slate-800/60 p-3">
+                  <span className="block text-xs font-bold text-slate-300">TOUCH JOYSTICK STYLE</span>
                   <select
+                    id="settings-touch-layout"
+                    name="touchLayout"
                     value={settings.touchLayout}
                     onChange={(e) => updateSettings({ touchLayout: e.target.value as typeof settings.touchLayout })}
                     className="mt-1.5 w-full rounded-lg bg-slate-950 px-3 py-2 text-xs font-bold text-white"
@@ -345,7 +363,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     <option value="dual_stick">Virtual Stick (Steer + Gas) & Buttons</option>
                     <option value="buttons">Left Steer Stick + Right Gas/Brake Pedals</option>
                   </select>
-                </div>
+                </label>
               </div>
 
               <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
@@ -353,6 +371,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                   Steering Sensitivity: {settings.steeringSensitivity.toFixed(2)}x
                 </span>
                 <input
+                  id="settings-steering-sensitivity"
+                  name="steeringSensitivity"
                   type="range"
                   min="0.6"
                   max="1.5"
@@ -421,6 +441,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
               <label className="flex items-center justify-between rounded-xl bg-slate-800/60 px-4 py-3 cursor-pointer">
                 <span className="font-bold">Mute All Game Audio</span>
                 <input
+                  id="settings-muted"
+                  name="muted"
                   type="checkbox"
                   checked={settings.muted}
                   onChange={(e) => updateSettings({ muted: e.target.checked })}
@@ -444,6 +466,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     <span>{Math.round(settings[key] * 100)}%</span>
                   </div>
                   <input
+                    id={`settings-${key}`}
+                    name={key}
                     type="range"
                     min="0"
                     max="1"

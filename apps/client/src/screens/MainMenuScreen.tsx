@@ -58,6 +58,8 @@ export function MainMenuScreen({ controller, onToggleFullscreen, onUiClick }: Pr
           </div>
 
           <input
+            id="guest-racer-name"
+            name="guestName"
             aria-label="Guest Racer Name"
             value={nameDraft}
             onChange={e => setNameDraft(e.target.value)}

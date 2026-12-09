@@ -586,10 +586,16 @@ export function buildMapGroup(
       const run = s.slopeAxis === 'z' ? s.hz * 2 : s.hx * 2;
       const hyp = Math.hypot(rise, run);
       const angle = Math.atan2(rise, run);
-      const w = s.slopeAxis === 'z' ? s.hx * 2 : hyp;
-      const d = s.slopeAxis === 'z' ? hyp : s.hz * 2;
-      const ramp = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d), sMat);
-      ramp.position.set(s.x, (s.yStart + s.yEnd) * 0.5 - 0.22, s.z);
+      const thick = 0.42;
+      // Slightly inset span and width so adjacent bridges/decks never share coplanar faces.
+      const span = Math.max(0.5, hyp - 0.04);
+      const w = s.slopeAxis === 'z' ? Math.max(0.4, s.hx * 2 - 0.06) : span;
+      const d = s.slopeAxis === 'z' ? span : Math.max(0.4, s.hz * 2 - 0.06);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(w, thick, d), sMat);
+      const centerShift = s.slopeDir * (thick * 0.5) * Math.sin(angle);
+      const cx = s.slopeAxis === 'x' ? s.x + centerShift : s.x;
+      const cz = s.slopeAxis === 'z' ? s.z + centerShift : s.z;
+      ramp.position.set(cx, (s.yStart + s.yEnd) * 0.5 - (thick * 0.5) * Math.cos(angle) - 0.012, cz);
       if (s.slopeAxis === 'z') {
         ramp.rotation.x = s.slopeDir > 0 ? -angle : angle;
       } else {
@@ -599,32 +605,33 @@ export function buildMapGroup(
       ramp.castShadow = false;
       staticBatchGroup.add(ramp);
     } else {
+      const yTop = s.yStart + (s.kind === 'bridge' ? -0.008 : 0);
       const deck = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.55, s.hz * 2), sMat);
-      deck.position.set(s.x, s.yStart - 0.275, s.z);
+      deck.position.set(s.x, yTop - 0.275, s.z);
       deck.receiveShadow = true;
       deck.castShadow = false;
       staticBatchGroup.add(deck);
 
-      // Border strips leave the deck's driving surface visible.
+      // Border strips sit flush atop the deck and inset cleanly from outer walls and corners.
       for (const side of [-1, 1]) {
-        const edgeX = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, s.hz * 2), tMat);
-        edgeX.position.set(s.x + side * (s.hx - 0.11), s.yStart + 0.015, s.z);
-        const edgeZ = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.12, 0.22), tMat);
-        edgeZ.position.set(s.x, s.yStart + 0.015, s.z + side * (s.hz - 0.11));
+        const edgeX = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, Math.max(0.2, s.hz * 2 - 0.02)), tMat);
+        edgeX.position.set(s.x + side * (s.hx - 0.106), yTop + 0.03, s.z);
+        const edgeZ = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.2, s.hx * 2 - 0.42), 0.056, 0.2), tMat);
+        edgeZ.position.set(s.x, yTop + 0.028, s.z + side * (s.hz - 0.106));
         staticBatchGroup.add(edgeX, edgeZ);
       }
 
       if (s.hasRails && s.railAxis) {
         if (s.railAxis === 'x') {
           for (const side of [-1, 1]) {
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, s.hz * 2), tMat);
-            rail.position.set(s.x + side * (s.hx - 0.2), s.yStart + 0.45, s.z);
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, Math.max(0.4, s.hz * 2 - 0.02)), tMat);
+            rail.position.set(s.x + side * (s.hx - 0.208), yTop + 0.45, s.z);
             staticBatchGroup.add(rail);
           }
         } else {
           for (const side of [-1, 1]) {
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.9, 0.4), tMat);
-            rail.position.set(s.x, s.yStart + 0.45, s.z + side * (s.hz - 0.2));
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.4, s.hx * 2 - 0.02), 0.9, 0.4), tMat);
+            rail.position.set(s.x, yTop + 0.45, s.z + side * (s.hz - 0.208));
             staticBatchGroup.add(rail);
           }
         }
