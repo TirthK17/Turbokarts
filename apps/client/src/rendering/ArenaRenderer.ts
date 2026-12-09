@@ -18,6 +18,7 @@ import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './Ma
 import { ParticleSystem } from './ParticleSystem.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
+import { createProceduralEnvMap, MAP_LIGHTING_THEMES } from './MaterialPalette.js';
 import {
   collectDeviceAutoSignals,
   DynamicResolutionScaler,
@@ -53,7 +54,18 @@ export class ArenaRenderer {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
+  private envMapTex: THREE.Texture | null = null;
+  private envMapKey = '';
+  private readonly maxSupportedAnisotropy: number;
+  private readonly _sunDir = new THREE.Vector3(0.46, 0.78, 0.42).normalize();
+  private readonly _sunRight = new THREE.Vector3();
+  private readonly _sunUp = new THREE.Vector3();
+  private readonly _worldUp = new THREE.Vector3(0, 1, 0);
+  private readonly _shadowFocus = new THREE.Vector3();
+  private readonly _camDesiredEye = new THREE.Vector3();
+  private readonly _camDesiredLook = new THREE.Vector3();
   private readonly particles: ParticleSystem;
   private readonly groundEffects = new KartGroundEffects();
 
@@ -115,6 +127,7 @@ export class ArenaRenderer {
 
     const glInfo = probeWebGLSignals(this.renderer.getContext());
     this.glRendererName = glInfo.glRenderer;
+    this.maxSupportedAnisotropy = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
     const initialSignals = {
       ...collectDeviceAutoSignals(this.renderer.getContext()),
       glRenderer: glInfo.glRenderer,
@@ -128,13 +141,13 @@ export class ArenaRenderer {
     this.renderer.shadowMap.type =
       this.effectiveProfile.shadowType === 'pcf_soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.12;
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
 
     this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.2, Math.max(280, this.effectiveProfile.drawDistance + 80));
 
-    this.hemiLight = new THREE.HemisphereLight('#def2ff', '#bdc8dc', 2.4);
+    this.hemiLight = new THREE.HemisphereLight('#def2ff', '#324b7a', 1.55);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff7ed', 2.5);
@@ -142,10 +155,10 @@ export class ArenaRenderer {
     this.sunLight.castShadow = this.effectiveProfile.shadowsEnabled;
     const initShadowSize = Math.max(512, this.effectiveProfile.shadowMapSize || 1024);
     this.sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
-    this.sunLight.shadow.normalBias = 0.035;
-    this.sunLight.shadow.bias = -0.00015;
-    this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 210;
+    this.sunLight.shadow.normalBias = 0.032;
+    this.sunLight.shadow.bias = -0.00018;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 200;
     const d = this.effectiveProfile.shadowFrustumHalf || 52;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -153,6 +166,14 @@ export class ArenaRenderer {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.updateProjectionMatrix();
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Subtle rim light separates karts & silhouettes cleanly against arena backgrounds
+    this.rimLight = new THREE.DirectionalLight('#ffe082', 0.95);
+    this.rimLight.position.set(-40, 26, -38);
+    this.rimLight.castShadow = false;
+    this.scene.add(this.rimLight);
+
     this.scene.add(this.groundEffects.group);
 
     this.particles = new ParticleSystem(this.scene);
@@ -216,7 +237,11 @@ export class ArenaRenderer {
 
     const rebuildMap =
       prevProfile.environmentDetail !== nextProfile.environmentDetail ||
-      prevProfile.floorTextureSize !== nextProfile.floorTextureSize;
+      prevProfile.floorTextureSize !== nextProfile.floorTextureSize ||
+      prevProfile.propShaderQuality !== nextProfile.propShaderQuality ||
+      prevProfile.waterQuality !== nextProfile.waterQuality ||
+      prevProfile.anisotropy !== nextProfile.anisotropy ||
+      prevProfile.shadowsEnabled !== nextProfile.shadowsEnabled;
 
     this.renderer.setPixelRatio(nextProfile.effectiveDpr);
     this.particles.setBudget(nextProfile.particleBudget);
@@ -265,10 +290,73 @@ export class ArenaRenderer {
       const mapId = this.currentMapId;
       this.currentMapId = null;
       this.loadMap(mapId);
+    } else if (this.currentMapId) {
+      this.applyMapLightingAndEnv(this.currentMapId);
     }
     this.camera.fov = settings.fov;
     this.camera.far = Math.max(260, nextProfile.drawDistance + 80);
     this.camera.updateProjectionMatrix();
+  }
+
+  private applyMapLightingAndEnv(mapId: MapId): void {
+    const theme = MAP_LIGHTING_THEMES[mapId];
+    const farDist = this.effectiveProfile.drawDistance;
+    this.scene.fog = new THREE.Fog(theme.fogColor, Math.round(farDist * 0.34), farDist);
+    this.scene.background = null;
+
+    this._sunDir.set(...theme.sunDirection).normalize();
+    this.sunLight.color.set(theme.sunColor);
+    this.sunLight.intensity = theme.sunIntensity;
+    this.hemiLight.color.set(theme.hemiSkyColor);
+    this.hemiLight.groundColor.set(theme.hemiGroundColor);
+    this.hemiLight.intensity = theme.hemiIntensity;
+
+    const rimMul =
+      this.effectiveProfile.tier === 'low' ? 0.6 : this.effectiveProfile.tier === 'medium' ? 0.9 : 1.15;
+    this.rimLight.color.set(theme.rimColor);
+    this.rimLight.intensity = theme.rimIntensity * rimMul;
+    this.rimLight.position.set(-this._sunDir.x * 60, 28, -this._sunDir.z * 60);
+    this.renderer.toneMappingExposure = theme.exposure;
+
+    if (this.effectiveProfile.envMapQuality === 'procedural_pmrem') {
+      if (this.envMapKey !== mapId || !this.envMapTex) {
+        this.envMapTex?.dispose();
+        this.envMapTex = createProceduralEnvMap(this.renderer, theme);
+        this.envMapKey = mapId;
+      }
+      this.scene.environment = this.envMapTex;
+    } else {
+      if (this.envMapTex) {
+        this.envMapTex.dispose();
+        this.envMapTex = null;
+        this.envMapKey = '';
+      }
+      this.scene.environment = null;
+    }
+  }
+
+  private updateTexelSnappedShadowCamera(targetX: number, targetY: number, targetZ: number): void {
+    if (!this.effectiveProfile.shadowsEnabled || this.effectiveProfile.shadowMapSize <= 0) return;
+    const frustumHalf = this.effectiveProfile.shadowFrustumHalf;
+    const texelSize = (frustumHalf * 2) / Math.max(1, this.effectiveProfile.shadowMapSize);
+    this._sunRight.crossVectors(this._worldUp, this._sunDir);
+    if (this._sunRight.lengthSq() < 1e-4) this._sunRight.set(1, 0, 0);
+    else this._sunRight.normalize();
+    this._sunUp.crossVectors(this._sunDir, this._sunRight).normalize();
+
+    const u = Math.round((this._sunRight.x * targetX + this._sunRight.y * targetY + this._sunRight.z * targetZ) / texelSize) * texelSize;
+    const v = Math.round((this._sunUp.x * targetX + this._sunUp.y * targetY + this._sunUp.z * targetZ) / texelSize) * texelSize;
+    const w = this._sunDir.x * targetX + this._sunDir.y * targetY + this._sunDir.z * targetZ;
+
+    this._shadowFocus
+      .set(0, 0, 0)
+      .addScaledVector(this._sunRight, u)
+      .addScaledVector(this._sunUp, v)
+      .addScaledVector(this._sunDir, w);
+
+    this.sunLight.target.position.copy(this._shadowFocus);
+    this.sunLight.position.copy(this._shadowFocus).addScaledVector(this._sunDir, 95);
+    this.sunLight.target.updateMatrixWorld();
   }
 
   loadMap(mapId: MapId): void {
@@ -280,12 +368,9 @@ export class ArenaRenderer {
 
     const map = MAPS[mapId];
     this.currentMapId = mapId;
-    const farDist = this.effectiveProfile.drawDistance;
-    this.scene.fog = new THREE.Fog(map.fogColor, Math.round(farDist * 0.36), farDist);
-    this.sunLight.color.set(map.sunColor);
-    this.hemiLight.color.set(map.ambientColor);
+    this.applyMapLightingAndEnv(mapId);
 
-    this.builtMap = buildMapGroup(map, this.effectiveProfile.environmentDetail);
+    this.builtMap = buildMapGroup(map, this.effectiveProfile, this.maxSupportedAnisotropy);
     this.scene.add(this.builtMap.group);
   }
 
@@ -399,21 +484,31 @@ export class ArenaRenderer {
     this.showroom.visible = true;
     this.groundEffects.group.visible = false;
     this.scene.fog = null;
+    this.scene.background = new THREE.Color('#101b2e');
     this.sunLight.color.set('#ffead0');
+    this.sunLight.intensity = 2.4;
+    this.sunLight.position.set(22, 34, 18);
+    this.sunLight.target.position.set(0, 4, 4);
+    this.sunLight.target.updateMatrixWorld();
     this.hemiLight.color.set('#def2ff');
+    this.hemiLight.groundColor.set('#2c3e66');
+    this.hemiLight.intensity = 1.6;
+    this.rimLight.color.set('#67e8f9');
+    this.rimLight.intensity = 0.95;
+    this.rimLight.position.set(-14, 12, -10);
 
     // Hide arena karts, mystery boxes & projectiles during menu showcase
     for (const rig of this.kartRigs.values()) rig.root.visible = false;
     this.boxCubes.visible = this.boxRings.visible = false;
     this.weaponVisuals.hideAll();
 
-    const key = JSON.stringify(loadout) + '|' + playerName;
+    const key = JSON.stringify(loadout) + '|' + playerName + '|' + this.effectiveProfile.kartShaderQuality;
     if (!this.showcaseKart || this.showcaseKart.loadoutKey !== key) {
       if (this.showcaseKart) {
         this.scene.remove(this.showcaseKart.root);
         disposeKartVisualRig(this.showcaseKart);
       }
-      this.showcaseKart = buildKartVisualRig(loadout, playerName, true);
+      this.showcaseKart = buildKartVisualRig(loadout, playerName, true, this.effectiveProfile.kartShaderQuality);
       this.showcaseKart.loadoutKey = key;
       this.scene.add(this.showcaseKart.root);
     }
@@ -447,11 +542,7 @@ export class ArenaRenderer {
       this.showroom.visible = false;
       if (this.builtMap) {
         this.builtMap.group.visible = true;
-        const map = MAPS[snapshot.mapId];
-        const farDist = this.effectiveProfile.drawDistance;
-        this.scene.fog = new THREE.Fog(map.fogColor, Math.round(farDist * 0.36), farDist);
-        this.sunLight.color.set(map.sunColor);
-        this.hemiLight.color.set(map.ambientColor);
+        this.applyMapLightingAndEnv(snapshot.mapId);
       }
     }
     this.loadMap(snapshot.mapId);
@@ -492,8 +583,17 @@ export class ArenaRenderer {
         this.renderer.setPixelRatio(this.effectiveProfile.effectiveDpr);
       }
     }
+    const localFollow = snapshot.karts.find((k) => k.id === localId) ?? snapshot.karts[0] ?? null;
+    if (localFollow) {
+      this.updateTexelSnappedShadowCamera(localFollow.x, localFollow.y, localFollow.z);
+    }
     this.groundEffects.group.visible = true;
-    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.effectiveProfile.trailCount);
+    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.effectiveProfile.trailCount, {
+      shadowsEnabled: this.effectiveProfile.shadowsEnabled,
+      centerX: this.sunLight.target.position.x,
+      centerZ: this.sunLight.target.position.z,
+      frustumHalf: this.effectiveProfile.shadowFrustumHalf,
+    });
     if (this.showcaseKart) this.showcaseKart.root.visible = false;
 
     let visible = 0;
@@ -522,13 +622,18 @@ export class ArenaRenderer {
       seenKarts.add(ks.id);
       if (ks.id === localId) localKartSnap = ks;
       let rig = this.kartRigs.get(ks.id);
-      const lKey = JSON.stringify(ks.loadout) + '|' + ks.name;
+      const lKey = JSON.stringify(ks.loadout) + '|' + ks.name + '|' + this.effectiveProfile.kartShaderQuality;
       if (!rig || rig.loadoutKey !== lKey) {
         if (rig) {
           this.scene.remove(rig.root);
           disposeKartVisualRig(rig);
         }
-        rig = buildKartVisualRig(ks.loadout ?? DEFAULT_LOADOUT, ks.name, ks.id === localId);
+        rig = buildKartVisualRig(
+          ks.loadout ?? DEFAULT_LOADOUT,
+          ks.name,
+          ks.id === localId,
+          this.effectiveProfile.kartShaderQuality
+        );
         rig.loadoutKey = lKey;
         this.scene.add(rig.root);
         this.kartRigs.set(ks.id, rig);
@@ -643,15 +748,15 @@ export class ArenaRenderer {
     }
 
     const lookAhead = mode === 'hood' ? 14 : 4.5 + k.speed * 0.14;
-    const desiredLook = new THREE.Vector3(k.x + s * lookAhead, k.y + 1.35, k.z + c * lookAhead);
-    const desiredEye = new THREE.Vector3(clampedX, desiredY, clampedZ);
+    this._camDesiredLook.set(k.x + s * lookAhead, k.y + 1.35, k.z + c * lookAhead);
+    this._camDesiredEye.set(clampedX, desiredY, clampedZ);
 
     const smooth = this.settings.cameraSmoothing;
     const posRate = 1 - Math.exp(-8.5 * smooth * dt);
     const lookRate = 1 - Math.exp(-12 * smooth * dt);
 
-    this.cameraEye.lerp(desiredEye, posRate);
-    this.cameraTarget.lerp(desiredLook, lookRate);
+    this.cameraEye.lerp(this._camDesiredEye, posRate);
+    this.cameraTarget.lerp(this._camDesiredLook, lookRate);
 
     let shakeX = 0;
     let shakeY = 0;
@@ -754,6 +859,7 @@ export class ArenaRenderer {
       if (node instanceof THREE.Mesh) { node.geometry.dispose(); node.material.dispose(); }
     });
     this.sunLight.shadow.dispose();
+    this.envMapTex?.dispose();
     this.particles.dispose();
     this.groundEffects.dispose();
     this.mysteryBoxTex.dispose();

@@ -2,6 +2,64 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { DRIVER_CATALOG, type KartLoadout, type KartStateSnapshot } from '@tka/shared';
+import { createSharedToonGradientMap } from './MaterialPalette.js';
+import type { ShaderQualityLevel } from './QualityProfile.js';
+
+let cachedKartGradient: THREE.DataTexture | null = null;
+function getKartToonGradient(): THREE.DataTexture {
+  if (!cachedKartGradient) {
+    cachedKartGradient = createSharedToonGradientMap();
+  }
+  return cachedKartGradient;
+}
+
+function makeKartMaterial(
+  color: string,
+  shader: ShaderQualityLevel,
+  opts: {
+    heroPaint?: boolean;
+    roughness?: number;
+    metalness?: number;
+    emissive?: string;
+    emissiveIntensity?: number;
+  } = {}
+): THREE.Material {
+  if (shader === 'lambert') {
+    return new THREE.MeshLambertMaterial({
+      color,
+      emissive: opts.emissive ?? '#000000',
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+    });
+  }
+  if (shader === 'toon') {
+    return new THREE.MeshToonMaterial({
+      color,
+      gradientMap: getKartToonGradient(),
+      emissive: opts.emissive ?? '#000000',
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+    });
+  }
+  if (shader === 'clearcoat' && opts.heroPaint) {
+    return new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: opts.roughness ?? 0.34,
+      metalness: opts.metalness ?? 0.08,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.05,
+      emissive: opts.emissive ?? '#000000',
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+    });
+  }
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: opts.roughness ?? 0.45,
+    metalness: opts.metalness ?? 0.08,
+    envMapIntensity: 0.9,
+    emissive: opts.emissive ?? '#000000',
+    emissiveIntensity: opts.emissiveIntensity ?? 0,
+  });
+}
 
 export interface KartVisualRig {
   root: THREE.Group;
@@ -14,13 +72,14 @@ export interface KartVisualRig {
   spinShieldGroup: THREE.Group;
   frostAura: THREE.Mesh;
   nameSprite: THREE.Sprite;
-  nameCanvas: HTMLCanvasElement;
-  nameTex: THREE.CanvasTexture;
+  nameCanvas: HTMLCanvasElement | null;
+  nameTex: THREE.Texture;
   lastHpText: string;
   lastShieldHp: number;
   shieldPulseTimer: number;
   spinAngle: number;
-  bodyMaterials: THREE.MeshStandardMaterial[];
+  bodyMaterials: THREE.Material[];
+  shaderQuality: ShaderQualityLevel;
   loadoutKey: string;
 }
 
@@ -73,26 +132,30 @@ function drawNameplate(
   }
 }
 
-export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: boolean): KartVisualRig {
+export function buildKartVisualRig(
+  loadout: KartLoadout,
+  name: string,
+  isLocal: boolean,
+  shaderQuality: ShaderQualityLevel = 'pbr'
+): KartVisualRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const bodyMaterials: THREE.MeshStandardMaterial[] = [];
-  const mainMat = new THREE.MeshStandardMaterial({
-    color: loadout.bodyColor,
-    roughness: 0.42,
-    metalness: 0.04,
+  const bodyMaterials: THREE.Material[] = [];
+  const mainMat = makeKartMaterial(loadout.bodyColor, shaderQuality, {
+    heroPaint: true,
+    roughness: 0.36,
+    metalness: 0.06,
   });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: loadout.accentColor,
+  const accentMat = makeKartMaterial(loadout.accentColor, shaderQuality, {
+    heroPaint: true,
     roughness: 0.3,
     metalness: 0.08,
   });
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: '#0f172a',
+  const darkMat = makeKartMaterial('#0f172a', shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
     roughness: 0.65,
-    metalness: 0.2,
+    metalness: 0.18,
   });
   bodyMaterials.push(mainMat, accentMat);
 
@@ -263,7 +326,9 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   bodyGroup.add(seat);
 
   const driverDef = DRIVER_CATALOG.find((d) => d.id === loadout.driver) ?? DRIVER_CATALOG[0]!;
-  const driverMat = new THREE.MeshStandardMaterial({ color: driverDef.primaryColor, roughness: 0.45 });
+  const driverMat = makeKartMaterial(driverDef.primaryColor, shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
+    roughness: 0.45,
+  });
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.52, 12), driverMat);
   torso.position.set(0, 1.28, -0.15);
   torso.castShadow = true;
@@ -323,18 +388,20 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   // 4 Wheels
   const wheelRadius = isMonster ? 0.56 : 0.44;
   const wheelWidth = isMonster || loadout.wheels === 'offroad' ? 0.46 : 0.34;
-  const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
+  const tireMat = makeKartMaterial('#111827', shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
+    roughness: 0.8,
+  });
   const rimColor =
     loadout.wheels === 'gold_alloy'
       ? '#facc15'
       : loadout.wheels === 'neon_disc'
       ? '#22d3ee'
       : '#cbd5e1';
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: rimColor,
+  const rimMat = makeKartMaterial(rimColor, shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
     metalness: 0.65,
     roughness: 0.25,
     emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
+    emissiveIntensity: loadout.wheels === 'neon_disc' ? 0.6 : 0,
   });
 
   const frontWheelPivots: THREE.Group[] = [];
@@ -479,11 +546,17 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   }
 
   // Overhead Nameplate + Health Bar
-  const nameCanvas = document.createElement('canvas');
-  nameCanvas.width = 256;
-  nameCanvas.height = 72;
-  drawNameplate(nameCanvas, name, 100, 100, 0, isLocal, false);
-  const nameTex = new THREE.CanvasTexture(nameCanvas);
+  const nameCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  let nameTex: THREE.Texture;
+  if (nameCanvas) {
+    nameCanvas.width = 256;
+    nameCanvas.height = 72;
+    drawNameplate(nameCanvas, name, 100, 100, 0, isLocal, false);
+    nameTex = new THREE.CanvasTexture(nameCanvas);
+  } else {
+    nameTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+    nameTex.needsUpdate = true;
+  }
   const spriteMat = new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthTest: false });
   const nameSprite = new THREE.Sprite(spriteMat);
   nameSprite.position.set(0, 2.95, 0);
@@ -508,6 +581,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     shieldPulseTimer: 0,
     spinAngle: 0,
     bodyMaterials,
+    shaderQuality,
     loadoutKey: JSON.stringify(loadout),
   };
 }
@@ -546,7 +620,7 @@ export function updateKartVisualRig(
 
   for (const bl of rig.brakeLights) {
     const m = bl.material as THREE.MeshStandardMaterial;
-    m.emissiveIntensity = braking ? 2.0 : 0.45;
+    if ('emissiveIntensity' in m) m.emissiveIntensity = braking ? 2.0 : 0.45;
   }
 
   if (snap.shieldHp < rig.lastShieldHp && snap.shieldHp > 0) {
@@ -589,7 +663,7 @@ export function updateKartVisualRig(
 
   // Hide overhead nameplate for local player in hood camera; show for opponents
   const hpKey = `${snap.name}|${snap.hp}|${snap.shieldHp}|${snap.spawnProtection > 0 ? 1 : 0}`;
-  if (hpKey !== rig.lastHpText) {
+  if (hpKey !== rig.lastHpText && rig.nameCanvas) {
     rig.lastHpText = hpKey;
     drawNameplate(
       rig.nameCanvas,

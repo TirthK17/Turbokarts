@@ -1,8 +1,18 @@
 import * as THREE from 'three';
 import type { MapDefinition, MapProp } from '@tka/shared';
+import {
+  applyBaseAOVertexColors,
+  createEnvironmentMaterial,
+  MAP_LIGHTING_THEMES,
+  SharedMaterialBank,
+} from './MaterialPalette.js';
+import { QUALITY_PROFILES, type QualityProfile } from './QualityProfile.js';
 
-function createCircuitTexture(map: MapDefinition, lowDetail: boolean): THREE.CanvasTexture {
-  const size = lowDetail ? 512 : 1024;
+function createCircuitTexture(
+  map: MapDefinition,
+  size: 512 | 1024,
+  anisotropy: number
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
@@ -42,7 +52,10 @@ function createCircuitTexture(map: MapDefinition, lowDetail: boolean): THREE.Can
     ctx.stroke(paths);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = lowDetail ? 1 : 4;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = Math.max(1, anisotropy);
     return texture;
   }
 
@@ -72,7 +85,10 @@ function createCircuitTexture(map: MapDefinition, lowDetail: boolean): THREE.Can
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = lowDetail ? 1 : 4;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = Math.max(1, anisotropy);
   return texture;
 }
 
@@ -123,73 +139,83 @@ export function createMysteryBoxTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function buildPropMesh(prop: MapProp): THREE.Group {
+function buildPropMesh(prop: MapProp, bank: SharedMaterialBank, profile: QualityProfile): THREE.Group {
   const g = new THREE.Group();
   g.position.set(prop.x, prop.y, prop.z);
   g.rotation.y = prop.yaw;
   g.scale.setScalar(prop.scale);
 
   if (prop.kind === 'palm') {
+    const trunkGeo = applyBaseAOVertexColors(new THREE.CylinderGeometry(0.28, 0.45, 5.2, 8), 0.62, 1.5);
     const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.45, 5.2, 8),
-      new THREE.MeshStandardMaterial({ color: prop.accent ?? '#92400e', roughness: 0.85 })
+      trunkGeo,
+      createEnvironmentMaterial(bank, profile, prop.accent ?? '#92400e', { vertexColors: true })
     );
     trunk.position.y = 2.6;
     trunk.rotation.z = 0.08;
-    trunk.castShadow = true;
+    trunk.castShadow = profile.shadowsEnabled;
     g.add(trunk);
 
-    const leafMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.65 });
+    const leafMat = createEnvironmentMaterial(bank, profile, prop.color);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const frond = new THREE.Mesh(new THREE.ConeGeometry(0.65, 2.8, 5), leafMat);
       frond.position.set(Math.cos(a) * 1.2, 5.0, Math.sin(a) * 1.2);
       frond.rotation.z = -Math.PI / 2.6;
       frond.rotation.y = -a;
-      frond.castShadow = true;
+      frond.castShadow = profile.shadowsEnabled;
       g.add(frond);
     }
   } else if (prop.kind === 'pine') {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 2.2, 7),
-      new THREE.MeshStandardMaterial({ color: '#786154', roughness: 1 }));
+    const trunkGeo = applyBaseAOVertexColors(new THREE.CylinderGeometry(0.3, 0.45, 2.2, 7), 0.62, 1.1);
+    const trunk = new THREE.Mesh(trunkGeo, createEnvironmentMaterial(bank, profile, '#786154', { vertexColors: true }));
     trunk.position.y = 1.1;
+    trunk.castShadow = profile.shadowsEnabled;
     g.add(trunk);
-    const needles = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 });
-    const snow = new THREE.MeshStandardMaterial({ color: prop.accent ?? '#f5fbff', roughness: 0.85 });
+    const needles = createEnvironmentMaterial(bank, profile, prop.color);
+    const snow = createEnvironmentMaterial(bank, profile, prop.accent ?? '#f5fbff');
     for (let i = 0; i < 3; i++) {
       const radius = 2.3 - i * 0.55;
       const branch = new THREE.Mesh(new THREE.ConeGeometry(radius, 3.0, 8), needles);
       branch.position.y = 2.8 + i * 1.55;
+      branch.castShadow = profile.shadowsEnabled && i < 2;
       const cap = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.85, 2.55, 8), snow);
       cap.position.y = branch.position.y + 0.25;
       g.add(branch, cap);
     }
   } else if (prop.kind === 'mountain' || prop.kind === 'volcano') {
     const volcano = prop.kind === 'volcano';
-    const rock = new THREE.Mesh(new THREE.CylinderGeometry(volcano ? 3 : 0, 13, 22, 9),
-      new THREE.MeshStandardMaterial({ color: prop.color, roughness: 1, flatShading: true }));
+    const rockGeo = applyBaseAOVertexColors(new THREE.CylinderGeometry(volcano ? 3 : 0, 13, 22, 9), 0.58, 5.0);
+    const rock = new THREE.Mesh(
+      rockGeo,
+      createEnvironmentMaterial(bank, profile, prop.color, { flatShading: true, vertexColors: true })
+    );
     rock.position.y = 11;
     g.add(rock);
     if (volcano) {
-      const lava = new THREE.Mesh(new THREE.CircleGeometry(2.9, 20),
-        new THREE.MeshBasicMaterial({ color: prop.accent ?? '#ff8b43' }));
+      const lava = new THREE.Mesh(
+        new THREE.CircleGeometry(2.9, 16),
+        bank.get({ color: prop.accent ?? '#ff8b43', shader: 'basic' })
+      );
       lava.rotation.x = -Math.PI / 2;
       lava.position.y = 22.05;
       g.add(lava);
-      const smoke = new THREE.MeshStandardMaterial({ color: '#b4a0b7', roughness: 1 });
+      const smoke = createEnvironmentMaterial(bank, profile, '#b4a0b7');
       for (let i = 0; i < 4; i++) {
         const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6 + i * 0.7, 1), smoke);
         puff.position.set(i * 0.8, 25 + i * 3.7, i * 0.3);
         g.add(puff);
       }
     } else {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(5.7, 9.7, 9),
-        new THREE.MeshStandardMaterial({ color: prop.accent ?? '#ffffff', roughness: 1, flatShading: true }));
+      const cap = new THREE.Mesh(
+        new THREE.ConeGeometry(5.7, 9.7, 9),
+        createEnvironmentMaterial(bank, profile, prop.accent ?? '#ffffff', { flatShading: true })
+      );
       cap.position.y = 17.3;
       g.add(cap);
     }
   } else if (prop.kind === 'bush') {
-    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.75 });
+    const mat = createEnvironmentMaterial(bank, profile, prop.color);
     for (const [bx, by, bz, r] of [
       [0, 0.6, 0, 0.85],
       [-0.5, 0.4, 0.3, 0.6],
@@ -200,32 +226,32 @@ function buildPropMesh(prop: MapProp): THREE.Group {
       g.add(puff);
     }
   } else if (prop.kind === 'arch') {
-    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.4 });
-    const trim = new THREE.MeshStandardMaterial({
-      color: prop.accent ?? '#22d3ee',
+    const mat = createEnvironmentMaterial(bank, profile, prop.color, { vertexColors: true });
+    const trim = createEnvironmentMaterial(bank, profile, prop.accent ?? '#22d3ee', {
       emissive: prop.accent ?? '#22d3ee',
       emissiveIntensity: 0.4,
     });
+    const colGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(1.1, 6.5, 1.1), 0.6, 1.6);
     for (const ax of [-6.5, 6.5]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.5, 1.1), mat);
+      const col = new THREE.Mesh(colGeo, mat);
       col.position.set(ax, 3.25, 0);
-      col.castShadow = true;
+      col.castShadow = profile.shadowsEnabled;
       g.add(col);
     }
     const top = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.3, 1.4), trim);
     top.position.set(0, 6.6, 0);
     g.add(top);
   } else if (prop.kind === 'neon_building') {
+    const bGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(14, 42, 14), 0.56, 6.0);
     const b = new THREE.Mesh(
-      new THREE.BoxGeometry(14, 42, 14),
-      new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5 })
+      bGeo,
+      createEnvironmentMaterial(bank, profile, prop.color, { vertexColors: true })
     );
     b.position.y = 21;
     g.add(b);
     const strip = new THREE.Mesh(
       new THREE.BoxGeometry(14.3, 1.4, 14.3),
-      new THREE.MeshStandardMaterial({
-        color: prop.accent ?? '#22d3ee',
+      createEnvironmentMaterial(bank, profile, prop.accent ?? '#22d3ee', {
         emissive: prop.accent ?? '#22d3ee',
         emissiveIntensity: 0.9,
       })
@@ -233,61 +259,74 @@ function buildPropMesh(prop: MapProp): THREE.Group {
     strip.position.y = 36;
     g.add(strip);
   } else if (prop.kind === 'cactus') {
-    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.8 });
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 4.2, 8), mat);
+    const mat = createEnvironmentMaterial(bank, profile, prop.color, { vertexColors: true });
+    const stemGeo = applyBaseAOVertexColors(new THREE.CylinderGeometry(0.45, 0.52, 4.2, 8), 0.65, 1.2);
+    const stem = new THREE.Mesh(stemGeo, mat);
     stem.position.y = 2.1;
+    stem.castShadow = profile.shadowsEnabled;
     g.add(stem);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 1.8, 8), mat);
+    const armGeo = applyBaseAOVertexColors(new THREE.CylinderGeometry(0.28, 0.3, 1.8, 8), 0.85, 0.8);
+    const arm = new THREE.Mesh(armGeo, mat);
     arm.position.set(0.7, 2.5, 0);
     arm.rotation.z = -Math.PI / 3;
     g.add(arm);
   } else if (prop.kind === 'lollipop') {
     const stick = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.18, 5.5, 8),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4 })
+      createEnvironmentMaterial(bank, profile, '#ffffff')
     );
     stick.position.y = 2.75;
+    stick.castShadow = profile.shadowsEnabled;
     g.add(stick);
     const candy = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.7, 1.7, 0.5, 20),
-      new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.3 })
+      new THREE.CylinderGeometry(1.7, 1.7, 0.5, 18),
+      createEnvironmentMaterial(bank, profile, prop.color)
     );
     candy.rotation.x = Math.PI / 2;
     candy.position.y = 6.2;
+    candy.castShadow = profile.shadowsEnabled;
     g.add(candy);
   } else if (prop.kind === 'planet') {
     const p = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 24, 18),
-      new THREE.MeshStandardMaterial({ color: prop.color, emissive: prop.color, emissiveIntensity: 0.2 })
+      new THREE.SphereGeometry(1, 20, 14),
+      createEnvironmentMaterial(bank, profile, prop.color, { emissive: prop.color, emissiveIntensity: 0.25 })
     );
     g.add(p);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.65, 0.14, 8, 32),
-      new THREE.MeshBasicMaterial({ color: prop.accent ?? '#f472b6' })
+      new THREE.TorusGeometry(1.65, 0.14, 8, 28),
+      bank.get({ color: prop.accent ?? '#f472b6', shader: 'basic' })
     );
     ring.rotation.x = Math.PI / 2.6;
     g.add(ring);
   } else if (prop.kind === 'mesa') {
     for (let i = 0; i < 4; i++) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(9 - i * 1.3, 12 - i * 1.6, 3.5, 8),
-        new THREE.MeshStandardMaterial({ color: i % 2 ? '#c5683e' : prop.color, flatShading: true }));
+      const bandGeo = new THREE.CylinderGeometry(9 - i * 1.3, 12 - i * 1.6, 3.5, 8);
+      if (i === 0) applyBaseAOVertexColors(bandGeo, 0.6, 1.8);
+      const band = new THREE.Mesh(
+        bandGeo,
+        createEnvironmentMaterial(bank, profile, i % 2 ? '#c5683e' : prop.color, {
+          flatShading: true,
+          vertexColors: i === 0,
+        })
+      );
       band.position.y = 1.75 + i * 3.5;
       g.add(band);
     }
   } else if (prop.kind === 'candy_cane') {
+    const redMat = createEnvironmentMaterial(bank, profile, prop.color);
+    const creamMat = createEnvironmentMaterial(bank, profile, '#ffefd7');
     for (let i = 0; i < 8; i++) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 12),
-        new THREE.MeshStandardMaterial({ color: i % 2 ? prop.color : '#ffefd7' }));
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 10), i % 2 ? redMat : creamMat);
       band.position.y = i * 0.8 + 0.4;
+      band.castShadow = profile.shadowsEnabled && i >= 2;
       g.add(band);
     }
-    const hook = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.5, 10, 20, Math.PI),
-      new THREE.MeshStandardMaterial({ color: prop.color }));
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.5, 8, 18, Math.PI), redMat);
     hook.position.set(1.25, 6.4, 0);
     g.add(hook);
   } else if (prop.kind === 'holo_sign') {
-    const trim = new THREE.MeshBasicMaterial({ color: prop.accent ?? '#ffdf59' });
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 0.2), new THREE.MeshStandardMaterial({ color: '#182842' }));
+    const trim = bank.get({ color: prop.accent ?? '#ffdf59', shader: 'basic' });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 0.2), createEnvironmentMaterial(bank, profile, '#182842'));
     sign.position.y = 7.8;
     g.add(sign);
     for (let i = -2; i <= 2; i++) {
@@ -297,9 +336,10 @@ function buildPropMesh(prop: MapProp): THREE.Group {
       g.add(slash);
     }
   } else {
+    const rockGeo = applyBaseAOVertexColors(new THREE.DodecahedronGeometry(1.4, 0), 0.66, 0.9);
     const rock = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.4, 0),
-      new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 })
+      rockGeo,
+      createEnvironmentMaterial(bank, profile, prop.color, { vertexColors: true })
     );
     rock.position.y = 0.8;
     g.add(rock);
@@ -315,89 +355,128 @@ export interface BuiltMapScene {
   dispose: () => void;
 }
 
-export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'high'): BuiltMapScene {
+export function buildMapGroup(
+  map: MapDefinition,
+  detailOrProfile: 'low' | 'medium' | 'high' | QualityProfile,
+  maxSupportedAnisotropy = 4
+): BuiltMapScene {
+  const profile =
+    typeof detailOrProfile === 'string'
+      ? QUALITY_PROFILES[detailOrProfile]
+      : detailOrProfile;
+  const theme = MAP_LIGHTING_THEMES[map.id];
   const group = new THREE.Group();
+  const bank = new SharedMaterialBank();
   const textures: THREE.Texture[] = [];
   const boostTextures: THREE.CanvasTexture[] = [];
+  const ownedMaterials: THREE.Material[] = [];
 
-  // Sky Dome
-  const skyGeo = new THREE.SphereGeometry(320, 20, 14);
+  // Sky Dome (procedural 3-stop gradient + horizon fog blend + directional sun disc)
+  const skyGeo = new THREE.SphereGeometry(Math.max(320, profile.drawDistance + 40), 22, 14);
+  const sunVec = new THREE.Vector3(...theme.sunDirection).normalize();
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color(map.skyTop) },
-      bottomColor: { value: new THREE.Color(map.skyHorizon) },
+      topColor: { value: new THREE.Color(theme.skyTop) },
+      midColor: { value: new THREE.Color(theme.skyMid) },
+      horizonColor: { value: new THREE.Color(theme.skyHorizon) },
+      fogBlendColor: { value: new THREE.Color(theme.fogColor) },
+      sunColor: { value: new THREE.Color(theme.sunDiscColor) },
+      sunDir: { value: sunVec },
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vWorldDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
+        vWorldDir = normalize(wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform vec3 topColor;
-      uniform vec3 bottomColor;
-      varying vec3 vWorldPos;
+      uniform vec3 midColor;
+      uniform vec3 horizonColor;
+      uniform vec3 fogBlendColor;
+      uniform vec3 sunColor;
+      uniform vec3 sunDir;
+      varying vec3 vWorldDir;
       void main() {
-        float h = clamp((vWorldPos.y + 8.0) / 230.0, 0.0, 1.0);
-        vec3 direction = normalize(vWorldPos);
-        float sun = max(0.0, dot(direction, normalize(vec3(-0.64, 0.34, -0.72))));
-        vec3 sky = mix(bottomColor, topColor, pow(h, 0.7));
-        sky += vec3(1.0, 0.78, 0.45) * (0.16 * pow(sun, 18.0) + smoothstep(0.997, 0.999, sun));
+        float y = clamp(vWorldDir.y, -0.15, 1.0);
+        float upperT = clamp((y - 0.16) / 0.72, 0.0, 1.0);
+        float horizonT = clamp((y + 0.05) / 0.25, 0.0, 1.0);
+        vec3 baseSky = mix(horizonColor, midColor, horizonT);
+        baseSky = mix(baseSky, topColor, pow(upperT, 0.78));
+        float fogBand = smoothstep(0.18, -0.02, vWorldDir.y);
+        vec3 sky = mix(baseSky, fogBlendColor, fogBand * 0.78);
+        float sunDot = max(0.0, dot(vWorldDir, sunDir));
+        sky += sunColor * (0.18 * pow(sunDot, 14.0) + 0.85 * smoothstep(0.9965, 0.9988, sunDot));
         gl_FragColor = vec4(sky, 1.0);
         #include <colorspace_fragment>
       }
     `,
   });
+  ownedMaterials.push(skyMat);
   group.add(new THREE.Mesh(skyGeo, skyMat));
 
   // Decorative stylized clouds
-  if (detail !== 'low') {
-    const cloudMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 });
+  if (profile.environmentDetail !== 'low') {
+    const cloudMat = bank.get({ color: '#ffffff', shader: 'basic', transparent: true, opacity: 0.86 });
+    const puffGeoSmall = new THREE.SphereGeometry(4.2, 8, 6);
+    const puffGeoBig = new THREE.SphereGeometry(5.5, 8, 6);
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       const dist = 120 + (i % 3) * 35;
       const cg = new THREE.Group();
       cg.position.set(Math.cos(a) * dist, 38 + (i % 4) * 7, Math.sin(a) * dist);
-      for (const [cx, cy, r] of [
-        [0, 0, 5.5],
-        [4.5, -0.8, 4.2],
-        [-4.5, -0.8, 4.2],
-      ] as const) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), cloudMat);
-        puff.position.set(cx, cy, 0);
+      const centerPuff = new THREE.Mesh(puffGeoBig, cloudMat);
+      cg.add(centerPuff);
+      for (const cx of [-4.5, 4.5]) {
+        const puff = new THREE.Mesh(puffGeoSmall, cloudMat);
+        puff.position.set(cx, -0.8, 0);
         cg.add(puff);
       }
       group.add(cg);
     }
   }
 
-  // Main tiled arena floor
-  const tileTex = createCircuitTexture(map, detail === 'low');
+  // Main tiled arena floor (receive only — never casts shadow)
+  const tileTex = createCircuitTexture(
+    map,
+    profile.floorTextureSize,
+    Math.min(maxSupportedAnisotropy, profile.anisotropy)
+  );
   textures.push(tileTex);
-  const floorMat = new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.78, metalness: 0.05 });
+  const floorMat =
+    profile.propShaderQuality === 'lambert'
+      ? new THREE.MeshLambertMaterial({ map: tileTex })
+      : new THREE.MeshToonMaterial({ map: tileTex, gradientMap: bank.gradientMap });
+  ownedMaterials.push(floorMat);
   const floor = new THREE.Mesh(new THREE.BoxGeometry(map.halfX * 2, 0.8, map.halfZ * 2), floorMat);
   floor.position.set(0, -0.4, 0);
   floor.receiveShadow = true;
+  floor.castShadow = false;
   group.add(floor);
 
   // Decorative outer water lagoon
   let waterMesh: THREE.Mesh | null = null;
+  const isWaterHigh = profile.waterQuality === 'high';
   for (const w of map.waterZones) {
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: w.color,
+      roughness: isWaterHigh ? 0.28 : 0.92,
+      metalness: isWaterHigh ? 0.08 : 0.0,
+      flatShading: !isWaterHigh,
+      emissive: map.id === 'ember_island' ? w.color : '#000000',
+      emissiveIntensity: map.id === 'ember_island' ? 0.5 : 0,
+      transparent: true,
+      opacity: 0.88,
+    });
+    ownedMaterials.push(waterMat);
     const wm = new THREE.Mesh(
-      new THREE.PlaneGeometry(w.hx * 2, w.hz * 2, 12, 12),
-      new THREE.MeshStandardMaterial({
-        color: w.color,
-        roughness: 0.4,
-        metalness: 0.05,
-        emissive: map.id === 'ember_island' ? w.color : '#000000',
-        emissiveIntensity: map.id === 'ember_island' ? 0.5 : 0,
-        transparent: true,
-        opacity: 0.88,
-      })
+      new THREE.PlaneGeometry(w.hx * 2, w.hz * 2, isWaterHigh ? 14 : 2, isWaterHigh ? 14 : 2),
+      waterMat
     );
     wm.rotation.x = -Math.PI / 2;
     wm.position.set(w.x, w.y, w.z);
@@ -406,12 +485,11 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     waterMesh = wm;
   }
 
-  // Perimeter Barrier Walls & Glowing Trim
-  const wallMat = new THREE.MeshStandardMaterial({ color: map.wallColor, roughness: 0.55 });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: map.wallAccent,
+  // Perimeter Barrier Walls & Accent Trim (receive only with subtle baked base AO)
+  const wallMat = createEnvironmentMaterial(bank, profile, map.wallColor, { vertexColors: true });
+  const accentMat = createEnvironmentMaterial(bank, profile, map.wallAccent, {
     emissive: map.wallAccent,
-    emissiveIntensity: 0.12,
+    emissiveIntensity: 0.14,
   });
   const wallDefs: [number, number, number, number][] = [
     [0, -map.halfZ - 0.8, map.halfX * 2 + 3.2, 1.6],
@@ -420,10 +498,11 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     [map.halfX + 0.8, 0, 1.6, map.halfZ * 2 + 3.2],
   ];
   for (const [wx, wz, ww, wd] of wallDefs) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.6, wd), wallMat);
+    const wallGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(ww, 2.6, wd), 0.58, 1.4);
+    const wall = new THREE.Mesh(wallGeo, wallMat);
     wall.position.set(wx, 1.3, wz);
     wall.receiveShadow = true;
-    wall.castShadow = true;
+    wall.castShadow = false;
     group.add(wall);
 
     const trim = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.15, 0.35, wd + 0.15), accentMat);
@@ -431,10 +510,10 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     group.add(trim);
   }
 
-  // Platforms, Bridges & Inclined Ramps
+  // Platforms, Bridges & Inclined Ramps (receive shadows, subtle base AO)
   for (const s of map.surfaces) {
-    const sMat = new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.65 });
-    const tMat = new THREE.MeshStandardMaterial({ color: s.trimColor, roughness: 0.4 });
+    const sMat = createEnvironmentMaterial(bank, profile, s.color, { vertexColors: true });
+    const tMat = createEnvironmentMaterial(bank, profile, s.trimColor);
     if (s.kind === 'ramp' && s.slopeAxis && s.slopeDir) {
       const rise = s.yEnd - s.yStart;
       const run = s.slopeAxis === 'z' ? s.hz * 2 : s.hx * 2;
@@ -442,7 +521,8 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
       const angle = Math.atan2(rise, run);
       const w = s.slopeAxis === 'z' ? s.hx * 2 : hyp;
       const d = s.slopeAxis === 'z' ? hyp : s.hz * 2;
-      const ramp = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d), sMat);
+      const rampGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(w, 0.45, d), 0.72, 0.4);
+      const ramp = new THREE.Mesh(rampGeo, sMat);
       ramp.position.set(s.x, (s.yStart + s.yEnd) * 0.5 - 0.22, s.z);
       if (s.slopeAxis === 'z') {
         ramp.rotation.x = s.slopeDir > 0 ? -angle : angle;
@@ -450,13 +530,14 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
         ramp.rotation.z = s.slopeDir > 0 ? angle : -angle;
       }
       ramp.receiveShadow = true;
-      ramp.castShadow = true;
+      ramp.castShadow = false;
       group.add(ramp);
     } else {
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.55, s.hz * 2), sMat);
+      const deckGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(s.hx * 2, 0.55, s.hz * 2), 0.68, 0.5);
+      const deck = new THREE.Mesh(deckGeo, sMat);
       deck.position.set(s.x, s.yStart - 0.275, s.z);
       deck.receiveShadow = true;
-      deck.castShadow = true;
+      deck.castShadow = s.kind === 'bridge' && profile.shadowsEnabled;
       group.add(deck);
 
       // Border strips leave the deck's driving surface visible.
@@ -486,29 +567,29 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     }
   }
 
-  // Obstacles
+  // Obstacles (shared materials by color + base AO; only tall obstacles cast shadows)
   for (const o of map.obstacles) {
-    const oMat = new THREE.MeshStandardMaterial({ color: o.color, roughness: 0.6 });
-    const capMat = new THREE.MeshStandardMaterial({
-      color: o.accentColor,
-      emissive: o.style === 'crystal' || o.style === 'tower' ? o.accentColor : '#000000',
+    const oMat = createEnvironmentMaterial(bank, profile, o.color, { vertexColors: true });
+    const capMat = createEnvironmentMaterial(bank, profile, o.accentColor, {
+      emissive: o.style === 'crystal' || o.style === 'tower' ? o.accentColor : undefined,
       emissiveIntensity: o.style === 'crystal' ? 0.45 : 0.25,
     });
-    const geom =
+    const rawGeom =
       o.style === 'rock'
         ? new THREE.DodecahedronGeometry(Math.max(o.hx, o.hz), 0)
         : o.style === 'crystal'
         ? new THREE.OctahedronGeometry(Math.max(o.hx, o.hz), 0)
         : new THREE.BoxGeometry(o.hx * 2, o.hy, o.hz * 2);
+    const geom = applyBaseAOVertexColors(rawGeom, 0.62, Math.max(0.8, o.hy * 0.55));
 
     const mesh = new THREE.Mesh(geom, oMat);
     mesh.position.set(o.x, o.y + o.hy * 0.5, o.z);
     if (o.style === 'rock' || o.style === 'crystal') {
       geom.computeBoundingBox();
       const size = geom.boundingBox!.getSize(new THREE.Vector3());
-      mesh.scale.set(o.hx * 2 / size.x, o.hy / size.y, o.hz * 2 / size.z);
+      mesh.scale.set((o.hx * 2) / size.x, o.hy / size.y, (o.hz * 2) / size.z);
     }
-    mesh.castShadow = true;
+    mesh.castShadow = profile.shadowsEnabled && o.hy >= 2.2;
     mesh.receiveShadow = true;
     group.add(mesh);
 
@@ -529,6 +610,7 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     emissiveMap: boostTex,
     emissiveIntensity: 0.75,
   });
+  ownedMaterials.push(padMat);
   for (const p of map.boostPads) {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(p.hx * 2, 0.12, p.hz * 2), padMat);
     pad.position.set(p.x, p.y, p.z);
@@ -537,9 +619,12 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
   }
 
   // Painted approach markers make a ramp's upper lip legible at driving speed.
-  const markers = map.surfaces.filter(s => s.kind === 'ramp');
-  const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.025, 1),
-    new THREE.MeshBasicMaterial({ color: map.wallAccent }), markers.length * 4);
+  const markers = map.surfaces.filter((s) => s.kind === 'ramp');
+  const paint = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 0.025, 1),
+    bank.get({ color: map.wallAccent, shader: 'basic' }),
+    Math.max(1, markers.length * 4)
+  );
   const marker = new THREE.Object3D();
   markers.forEach((ramp, i) => {
     const alongZ = ramp.slopeAxis === 'z';
@@ -548,20 +633,24 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     for (let n = 0; n < 4; n++) {
       const fraction = 0.22 + n * 0.19;
       const offset = (fraction - 0.5) * run * (ramp.slopeDir ?? 1);
-      marker.position.set(ramp.x + (alongZ ? 0 : offset),
-        ramp.yStart + (ramp.yEnd - ramp.yStart) * fraction + 0.055, ramp.z + (alongZ ? offset : 0));
+      marker.position.set(
+        ramp.x + (alongZ ? 0 : offset),
+        ramp.yStart + (ramp.yEnd - ramp.yStart) * fraction + 0.055,
+        ramp.z + (alongZ ? offset : 0)
+      );
       marker.rotation.set(alongZ ? -angle : 0, 0, alongZ ? 0 : angle);
       marker.scale.set(alongZ ? ramp.hx * 1.5 : 0.24, 1, alongZ ? 0.24 : ramp.hz * 1.5);
       marker.updateMatrix();
       paint.setMatrixAt(i * 4 + n, marker.matrix);
     }
   });
+  paint.count = markers.length * 4;
   group.add(paint);
 
-  // Decorative Props
-  const maxProps = detail === 'low' ? Math.ceil(map.props.length * 0.5) : map.props.length;
+  // Decorative Props respecting propDensity multiplier
+  const maxProps = Math.min(map.props.length, Math.max(0, Math.ceil(map.props.length * profile.propDensity)));
   for (let i = 0; i < maxProps; i++) {
-    group.add(buildPropMesh(map.props[i]!));
+    group.add(buildPropMesh(map.props[i]!, bank, profile));
   }
 
   const dispose = () => {
@@ -569,10 +658,9 @@ export function buildMapGroup(map: MapDefinition, detail: 'low' | 'medium' | 'hi
     textures.forEach((t) => t.dispose());
     group.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-      const mat = (obj as THREE.Mesh).material;
-      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-      else if (mat) mat.dispose();
     });
+    ownedMaterials.forEach((m) => m.dispose());
+    bank.dispose();
   };
 
   return { group, waterMesh, boostTextures, dispose };
