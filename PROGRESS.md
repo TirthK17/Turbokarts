@@ -1,7 +1,20 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Phase 3 Complete (9 Gameplay Bug Fixes), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+**v0.2.0 — Phases 1–4 Complete (Netcode, Procedural Weapons, Gameplay Fixes & Settings/UI), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device, hardware GPU, and live WAN verification remain outstanding.
+
+## Phase 4 — Settings & UI Fixes (2026-12-09)
+- Preserved alternate key bindings (`ARROW_ALTERNATE_MAP` / `bindAction`) in `apps/client/src/components/SettingsModal.tsx` and `apps/client/src/utils/settingsHelpers.ts` (`tryRebindKey`) when rebinding an action's primary key or `resetControlRow`; blocked `Escape` and duplicate key assignments with inline validation error feedback (`rebind-error`).
+- Upgraded `"auto"` graphics detection (`pickAutoPresetFromSignals`, `measureFrameSampleMs`, `detectAutoGraphicsTier`) to inspect `navigator.deviceMemory`, coarse pointer detection, and a live `requestAnimationFrame` frame-time sample before applying low/medium/high settings (wired in `SettingsModal.tsx` and startup `App.tsx`).
+- Automatically switches `graphicsPreset` to `'custom'` when any individual graphics option (`shadows`, `bloom`, `antialiasing`, `particles`, `waterQuality`, `environmentDetail`, `renderScale`) is manually changed in `SettingsModal.tsx`.
+- Fixed `FILL GRID TO 6` in `apps/client/src/screens/LobbyScreen.tsx` (`computeFillGridBotCount`): when 6 or more human players are already in the room, bots are never reduced/removed and the action stays disabled instead of forcing fewer bots.
+- Replaced hard-coded `10:00` and `/20` labels in `LobbyScreen.tsx` with values derived dynamically from `GAME_CONFIG.matchDurationSec` (`formatMatchDurationLabel`) and `GAME_CONFIG.maxPlayers`.
+- Fixed daily challenge date rotation in `packages/shared/src/progression.ts` (`getLocalDateKey`) and `apps/client/src/stores/gameStore.ts` to use the local calendar date (`YYYY-MM-DD`) rather than UTC ISO strings.
+- Replaced `CORS_ORIGIN=*` with a commented deployment placeholder (`CORS_ORIGIN=https://your-frontend.example.com`) in `.env.example`.
+- **Verification (Phase 4)**:
+  - `npm run typecheck`: passed across `@tka/shared`, `@tka/simulation`, `@tka/client`, and `@tka/server`.
+  - `npm test`: passed (**8/8 legacy tests + 49/49 Vitest tests across 10 files**, including `7/7` in `tests/unit/phase4_ui.test.ts`).
+  - `npm run test:e2e`: passed cleanly (`npm run build` + Playwright Chromium E2E flows).
 
 ## Phase 3 — Confirmed Gameplay Bug Fixes (2026-12-09)
 - Moved bot waypoints 17–20 (`packages/shared/src/maps.ts`) from `(±28, 0, ±28)` out to `(±36, 0, ±36)` across all five original arenas, clearing every corner obstacle cleanly while preserving full pairwise reachability.
@@ -91,7 +104,9 @@
 - **20-Client WebSocket Load Test (`npx tsx scripts/load-test-20.ts --duration=20`)**: Passed in 21.1s (`matchCompleted=true`, 21st client rejected, `8672` snapshots, `avgTickMs=0.136`, `maxTickMs=0.933`, `RSS=183.6MB`, `errors=0`).
 
 ## Pending / Partially Verified Items
-- Docker build/run, clean-install validation in an empty checkout, actual Cloudflare Pages/Render deployment, and physical Android/iOS/laptop playtests were not performed in this continuation. Docker is unavailable on this machine. The guide supplies hosting settings; no live service was published.
+- **Real-device touch & physical frame rates**: Physical Android/iOS touch controls, portrait/landscape phone ergonomics, mid-range phone `>= 30 fps`, and desktop hardware GPU `60 fps` could not be measured on real devices; Chromium Playwright tests (`npm run test:e2e`, `npm run test:perf`) ran under headless software SwiftShader (`GL="WebKit WebGL"`).
+- **Real-world WAN network conditions**: Multiplayer smoothness was verified locally through the WebSocket lag/jitter/loss test proxy (`80 ms` downlink, `30 ms` jitter, `2%` packet loss) and local 2-browser E2E, not across live public internet paths, mobile cellular networks, or geographically distributed players.
+- **Live deployment & post-update full soak**: Docker build/run, clean-install validation in an empty checkout, live multi-instance deployment after `v0.2.0` changes, and a fresh full `600s` 20-client WebSocket soak on the `30 Hz` build were not run locally (Docker is unavailable here). The `tests/performance/full_match_20.test.ts` Vitest deterministic 600s simulation and `tests/multiplayer/room.test.ts` 20-client server test still pass.
 - The full local soak was reported by the earlier production session as recorded above. Repeat it on the intended deployment hardware before launch. Load-driver `maxTickMs` is the maximum sampled smoothed average from pings, not the maximum individual simulation tick, and its RSS includes server and test clients together.
 - No reference gameplay video was attached. The original baseline followed `Turbo-Karts-Arena-Master-Prompt.md`; this graphics pass also used official Smash Karts web pages and screenshot references, without a hands-on live-game comparison.
 - Optional PostgreSQL persistent accounts and Redis multi-node scaling remain future Phase 7+ backend extensions when deploying multi-instance cloud servers.

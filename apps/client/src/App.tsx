@@ -7,6 +7,7 @@ import { SoundEngine } from './audio/SoundEngine.js';
 import { InputManager } from './engine/InputManager.js';
 import { GameSessionController } from './networking/GameSessionController.js';
 import { ArenaRenderer } from './rendering/ArenaRenderer.js';
+import { buildPresetPatch, detectAutoGraphicsTier } from './utils/settingsHelpers.js';
 import { GarageScreen } from './screens/GarageScreen.js';
 import { LobbyScreen } from './screens/LobbyScreen.js';
 import { MainMenuScreen } from './screens/MainMenuScreen.js';
@@ -96,6 +97,15 @@ export function App() {
     }
 
     // Check server status & URL invitation ?join=CODE
+    if (useGameStore.getState().settings.graphicsPreset === 'auto') {
+      void detectAutoGraphicsTier().then((tier) => {
+        if (!mounted) return;
+        const st = useGameStore.getState();
+        if (st.settings.graphicsPreset === 'auto') {
+          st.updateSettings(buildPresetPatch('auto', tier));
+        }
+      });
+    }
     void controller.refreshServerStatus();
     queueMicrotask(async () => {
       if (!mounted) return;

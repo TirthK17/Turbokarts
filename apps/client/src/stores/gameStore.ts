@@ -5,6 +5,7 @@ import {
   createDefaultProfile,
   DEFAULT_LOADOUT,
   DEFAULT_SETTINGS,
+  getLocalDateKey,
   type BotDifficulty,
   type GameSettings,
   type KartLoadout,
@@ -96,7 +97,7 @@ function loadProfile(): PlayerProfile {
     if (!raw) return createDefaultProfile();
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const def = createDefaultProfile();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalDateKey();
     const daily =
       parsed.dailyChallenge && parsed.dailyChallenge.dateKey === today
         ? parsed.dailyChallenge

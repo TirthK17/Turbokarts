@@ -1,6 +1,13 @@
 import { useState } from 'react';
-import type { ControlAction, GraphicsPreset } from '@tka/shared';
+import { DEFAULT_KEY_BINDINGS, type ControlAction, type GraphicsPreset } from '@tka/shared';
 import { useGameStore } from '../stores/gameStore.js';
+import {
+  buildPresetPatch,
+  detectAutoGraphicsTier,
+  pickAutoPresetFromSignals,
+  tryRebindKey,
+  type ResolvedQualityTier,
+} from '../utils/settingsHelpers.js';
 
 interface Props {
   onLeaveMatch?: () => void;
@@ -31,46 +38,37 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
 
   const sessionMode = useGameStore(s => s.sessionMode);
   const [tab, setTab] = useState<'graphics' | 'controls' | 'audio'>('graphics');
-  const [rebinding, setRebinding] = useState<ControlAction | null>(null);
+  const [rebinding, setRebinding] = useState<{ action: ControlAction; slotIndex: number } | null>(null);
+  const [rebindError, setRebindError] = useState<string | null>(null);
+  const [autoTier, setAutoTier] = useState<ResolvedQualityTier | null>(null);
 
   if (!settingsOpen) return null;
 
   const applyPreset = (preset: GraphicsPreset) => {
-    if (preset === 'custom') { updateSettings({ graphicsPreset: preset }); return; }
-    if (preset === 'low' || (preset === 'auto' && window.matchMedia('(pointer: coarse)').matches)) {
-      updateSettings({
-        graphicsPreset: preset,
-        shadows: false,
-        bloom: false,
-        particles: 'low',
-        waterQuality: 'low',
-        environmentDetail: 'low',
-        antialiasing: false,
-        renderScale: 0.85,
+    if (preset === 'auto') {
+      const coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : false;
+      const nav = typeof navigator !== 'undefined'
+        ? (navigator as { deviceMemory?: number; hardwareConcurrency?: number })
+        : {};
+      const initialTier = pickAutoPresetFromSignals({
+        coarsePointer: coarse,
+        deviceMemoryGb: nav.deviceMemory,
+        hardwareConcurrency: nav.hardwareConcurrency,
       });
-    } else if (preset === 'medium') {
-      updateSettings({
-        graphicsPreset: preset,
-        shadows: true,
-        bloom: false,
-        particles: 'medium',
-        waterQuality: 'low',
-        environmentDetail: 'medium',
-        antialiasing: true,
-        renderScale: 1.0,
+      setAutoTier(initialTier);
+      updateSettings(buildPresetPatch('auto', initialTier));
+      void detectAutoGraphicsTier().then((sampledTier) => {
+        setAutoTier(sampledTier);
+        if (useGameStore.getState().settings.graphicsPreset === 'auto') {
+          updateSettings(buildPresetPatch('auto', sampledTier));
+        }
       });
-    } else {
-      updateSettings({
-        graphicsPreset: preset,
-        shadows: true,
-        bloom: true,
-        particles: 'high',
-        waterQuality: 'high',
-        environmentDetail: 'high',
-        antialiasing: true,
-        renderScale: preset === 'ultra' ? 1.25 : 1.0,
-      });
+      return;
     }
+    setAutoTier(null);
+    updateSettings(buildPresetPatch(preset));
   };
 
   return (
@@ -80,12 +78,14 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
         if (rebinding) {
           e.preventDefault();
           e.stopPropagation();
-          updateSettings({
-            keyBindings: {
-              ...settings.keyBindings,
-              [rebinding]: [e.code],
-            },
-          });
+          const res = tryRebindKey(settings.keyBindings, rebinding.action, e.code, rebinding.slotIndex);
+          if (!res.ok || !res.keyBindings) {
+            setRebindError(res.error ?? 'Unable to bind this key.');
+            setRebinding(null);
+            return;
+          }
+          setRebindError(null);
+          updateSettings({ keyBindings: res.keyBindings });
           setRebinding(null);
         }
       }}
@@ -125,7 +125,14 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
           {tab === 'graphics' && (
             <>
               <div>
-                <label className="text-xs font-bold text-slate-300">GRAPHICS QUALITY PRESET</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-300">GRAPHICS QUALITY PRESET</label>
+                  {settings.graphicsPreset === 'auto' && autoTier && (
+                    <span className="text-[11px] font-bold text-cyan-300 uppercase">
+                      AUTO DETECTED: {autoTier}
+                    </span>
+                  )}
+                </div>
                 <div className="mt-1.5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {(['low', 'medium', 'high', 'ultra', 'auto', 'custom'] as GraphicsPreset[]).map((p) => (
                     <button
@@ -174,12 +181,87 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 </label>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-bold">
+                <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
+                  <span className="text-slate-300">Particles</span>
+                  <select
+                    aria-label="Particles Quality"
+                    value={settings.particles}
+                    onChange={(e) =>
+                      updateSettings({
+                        graphicsPreset: 'custom',
+                        particles: e.target.value as 'low' | 'medium' | 'high',
+                      })
+                    }
+                    className="rounded-lg bg-slate-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
+                  <span className="text-slate-300">Water Quality</span>
+                  <select
+                    aria-label="Water Quality"
+                    value={settings.waterQuality}
+                    onChange={(e) =>
+                      updateSettings({
+                        graphicsPreset: 'custom',
+                        waterQuality: e.target.value as 'low' | 'high',
+                      })
+                    }
+                    className="rounded-lg bg-slate-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="low">Low</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-2.5">
+                  <span className="text-slate-300">Environment Detail</span>
+                  <select
+                    aria-label="Environment Detail"
+                    value={settings.environmentDetail}
+                    onChange={(e) =>
+                      updateSettings({
+                        graphicsPreset: 'custom',
+                        environmentDetail: e.target.value as 'low' | 'medium' | 'high',
+                      })
+                    }
+                    className="rounded-lg bg-slate-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-bold">
                 {(
                   [
                     ['shadows', 'Shadows'],
                     ['bloom', 'Pickup Glow'],
                     ['antialiasing', 'Anti-Aliasing (on reload)'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center justify-between rounded-xl bg-slate-800/60 px-3 py-2.5 cursor-pointer"
+                  >
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings[key])}
+                      onChange={(e) =>
+                        updateSettings({ graphicsPreset: 'custom', [key]: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                  </label>
+                ))}
+                {(
+                  [
                     ['cameraShake', 'Camera Shake'],
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
@@ -258,28 +340,53 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
 
               <div className="space-y-1.5">
                 <div className="text-xs font-bold text-slate-400">
-                  KEYBOARD BINDINGS (Click any button and press a new key)
+                  KEYBOARD BINDINGS (Click a specific key chip to rebind it while keeping alternate keys)
                 </div>
+                {rebindError && (
+                  <div
+                    role="alert"
+                    data-testid="rebind-error"
+                    className="rounded-xl border border-rose-400/50 bg-rose-950/75 px-3 py-2 text-xs font-bold text-rose-200"
+                  >
+                    {rebindError}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {BINDABLE_ACTIONS.map(({ action, label }) => (
-                    <div
-                      key={action}
-                      className="flex items-center justify-between rounded-xl bg-slate-800/60 px-3 py-2 text-xs"
-                    >
-                      <span className="font-bold text-slate-200">{label}</span>
-                      <button
-                        type="button"
-                        onClick={() => setRebinding(action)}
-                        className={`rounded-lg px-2.5 py-1 font-mono font-black ${
-                          rebinding === action
-                            ? 'bg-amber-400 text-slate-950 animate-pulse'
-                            : 'bg-slate-950 text-cyan-300'
-                        }`}
+                  {BINDABLE_ACTIONS.map(({ action, label }) => {
+                    const keys = settings.keyBindings[action] ?? DEFAULT_KEY_BINDINGS[action] ?? [];
+                    return (
+                      <div
+                        key={action}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-slate-800/60 px-3 py-2 text-xs"
                       >
-                        {rebinding === action ? 'PRESS KEY...' : (settings.keyBindings[action] ?? []).join(' / ')}
-                      </button>
-                    </div>
-                  ))}
+                        <span className="font-bold text-slate-200">{label}</span>
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {keys.map((code, slotIndex) => {
+                            const active =
+                              rebinding?.action === action && rebinding.slotIndex === slotIndex;
+                            return (
+                              <button
+                                key={`${action}_${slotIndex}`}
+                                type="button"
+                                aria-label={`Rebind ${label} key ${slotIndex + 1}`}
+                                onClick={() => {
+                                  setRebindError(null);
+                                  setRebinding({ action, slotIndex });
+                                }}
+                                className={`rounded-lg px-2 py-1 font-mono font-black ${
+                                  active
+                                    ? 'bg-amber-400 text-slate-950 animate-pulse'
+                                    : 'bg-slate-950 text-cyan-300 hover:bg-slate-800'
+                                }`}
+                              >
+                                {active ? 'PRESS KEY...' : code}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </>

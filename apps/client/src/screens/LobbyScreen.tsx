@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { DRIVER_CATALOG, MAP_LIST, type BotDifficulty, type MapId } from '@tka/shared';
+import { DRIVER_CATALOG, GAME_CONFIG, MAP_LIST, type BotDifficulty, type MapId } from '@tka/shared';
 import type { GameSessionController } from '../networking/GameSessionController.js';
 import { useGameStore } from '../stores/gameStore.js';
+import { computeFillGridBotCount, formatMatchDurationLabel } from '../utils/settingsHelpers.js';
 
 interface Props {
   controller: GameSessionController;
@@ -40,7 +41,7 @@ export function LobbyScreen({ controller }: Props) {
             </div>
             <h2 className="text-2xl font-black text-white">{snap.roomName}</h2>
             <p className="text-xs font-bold text-slate-400">
-              Free-For-All Deathmatch · 10:00 · {snap.activePlayerCount}/{snap.maxPlayers} Human Racers
+              Free-For-All Deathmatch · {formatMatchDurationLabel(GAME_CONFIG.matchDurationSec)} · {snap.activePlayerCount}/{snap.maxPlayers} Human Racers
               {snap.spectatorCount > 0 ? ` · ${snap.spectatorCount} Spectators` : ''}
             </p>
           </div>
@@ -66,7 +67,7 @@ export function LobbyScreen({ controller }: Props) {
           {/* Player Roster */}
           <div className="md:col-span-2 space-y-2">
             <div className="text-xs font-black tracking-wider text-slate-400">
-              RACERS IN ROOM ({snap.karts.length}/20)
+              RACERS IN ROOM ({snap.karts.length}/{GAME_CONFIG.maxPlayers})
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {snap.karts.map((k) => {
@@ -139,19 +140,28 @@ export function LobbyScreen({ controller }: Props) {
               <div>
                 <div className="text-slate-400">OPTIONAL AI BOTS</div>
                 <div className="mt-1.5 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      controller.sendHostAction({
-                        action: 'set_bots',
-                        botCount: Math.min(12, Math.max(0, 6 - snap.activePlayerCount)),
-                        botDifficulty: snap.botDifficulty as BotDifficulty,
-                      })
-                    }
-                    className="flex-1 rounded-lg bg-slate-800 py-2 text-cyan-300 hover:bg-slate-700"
-                  >
-                    FILL GRID TO 6
-                  </button>
+                  {(() => {
+                    const currentBots = snap.karts.filter((k) => k.isBot).length;
+                    const targetBotCount = computeFillGridBotCount(snap.activePlayerCount, currentBots, 6);
+                    const canFill = snap.activePlayerCount < 6 && targetBotCount > currentBots;
+                    return (
+                      <button
+                        type="button"
+                        disabled={!canFill}
+                        onClick={() => {
+                          if (!canFill) return;
+                          controller.sendHostAction({
+                            action: 'set_bots',
+                            botCount: targetBotCount,
+                            botDifficulty: snap.botDifficulty as BotDifficulty,
+                          });
+                        }}
+                        className="flex-1 rounded-lg bg-slate-800 py-2 text-cyan-300 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        FILL GRID TO 6
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() =>
