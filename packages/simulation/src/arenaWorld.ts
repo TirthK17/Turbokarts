@@ -184,6 +184,9 @@ export class ArenaSimulation {
     const kart = createKartEntity(id, name, sp, loadout, false);
     this.ctx.karts.set(id, kart);
     if (!this.hostId) this.hostId = id;
+    if (this.finishOrder && !this.finishOrder.some((fk) => fk.id === id)) {
+      this.finishOrder.push(toKartSnapshot(kart));
+    }
     return kart;
   }
 
@@ -191,6 +194,9 @@ export class ArenaSimulation {
     this.ctx.karts.delete(id);
     this.botBrains.delete(id);
     this.latestInputs.delete(id);
+    if (this.finishOrder) {
+      this.finishOrder = this.finishOrder.filter((fk) => fk.id !== id);
+    }
     if (this.hostId === id) {
       this.hostId = '';
       for (const k of this.ctx.karts.values()) {
@@ -332,6 +338,7 @@ export class ArenaSimulation {
       if (k.isBot) this.botBrains.set(k.id, createBotBrain(this.map, idx - 1));
       k.recentDamagers.clear();
       k.spinHitCooldowns.clear();
+      k.spinHitRecordedTargets.clear();
       k.lastGroundedPos = { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw };
     }
   }
@@ -464,8 +471,13 @@ export class ArenaSimulation {
 
   getSnapshot(spectatorCount = 0, serverTimeMs?: number): MatchSnapshot {
     const karts = this.finishOrder
-      ? this.finishOrder.map(kart => ({ ...kart, connected: this.ctx.karts.get(kart.id)?.connected ?? false,
-          ready: this.ctx.karts.get(kart.id)?.ready ?? false }))
+      ? this.finishOrder
+          .filter((kart) => this.ctx.karts.has(kart.id))
+          .map((kart) => ({
+            ...kart,
+            connected: this.ctx.karts.get(kart.id)!.connected,
+            ready: this.ctx.karts.get(kart.id)!.ready,
+          }))
       : Array.from(this.ctx.karts.values(), toKartSnapshot);
     return {
       roomId: this.roomId,

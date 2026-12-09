@@ -219,9 +219,20 @@ export function GameHud({
                 key={kf.eventId}
                 className="rounded-md bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-slate-200 backdrop-blur"
               >
-                <span className="text-amber-300">{kf.killerName}</span>{' '}
-                <span className="text-slate-400">eliminated</span>{' '}
-                <span className="text-rose-300">{kf.victimName}</span>
+                {kf.killerId === kf.victimId ? (
+                  <>
+                    <span className="text-amber-300">{kf.killerName}</span>{' '}
+                    <span className="text-slate-400">
+                      self-eliminated ({kf.weaponId === 'hazard' ? 'Hazard' : WEAPONS[kf.weaponId].shortName})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-amber-300">{kf.killerName}</span>{' '}
+                    <span className="text-slate-400">eliminated</span>{' '}
+                    <span className="text-rose-300">{kf.victimName}</span>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -319,9 +330,11 @@ export function GameHud({
           <div className="rounded-2xl border border-rose-500/40 bg-slate-950/90 px-8 py-5 text-center shadow-2xl">
             <div className="text-xs font-black tracking-widest text-rose-400">KART ELIMINATED</div>
             <div className="mt-1 text-xl sm:text-2xl font-black text-white">
-              {hud.killFeed.find((k) => k.victimId === local.id)?.killerName
-                ? `Eliminated by ${hud.killFeed.find((k) => k.victimId === local.id)!.killerName}!`
-                : 'Destroyed!'}
+              {(() => {
+                const kf = hud.killFeed.find((k) => k.victimId === local.id);
+                if (kf?.killerId === local.id) return 'Self-Eliminated!';
+                return kf?.killerName ? `Eliminated by ${kf.killerName}!` : 'Destroyed!';
+              })()}
             </div>
             <div className="mt-3 text-sm font-bold text-cyan-300">
               Respawning in{' '}

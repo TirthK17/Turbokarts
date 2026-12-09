@@ -1,7 +1,23 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Phase 2 Complete (Distinct Procedural Weapons, Audio & HUD Icons), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+**v0.2.0 — Phase 3 Complete (9 Gameplay Bug Fixes), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+
+## Phase 3 — Confirmed Gameplay Bug Fixes (2026-12-09)
+- Moved bot waypoints 17–20 (`packages/shared/src/maps.ts`) from `(±28, 0, ±28)` out to `(±36, 0, ±36)` across all five original arenas, clearing every corner obstacle cleanly while preserving full pairwise reachability.
+- Fixed overkill stats in `combat.ts`: `damageDealt` and `damageTaken` now record actual `shieldAbsorbed + hpRemoved` rather than raw hit damage.
+- Fixed self-elimination attribution: own-mine kills (`directAttackerId === victim.id`) now credit the owner cleanly with `weaponId: 'pop_mine'` (displayed as self-eliminated in HUD) without incrementing `kills`, `streak`, or `bestStreak`.
+- Reset `driftBoostTimer`, `padTimer`, `onPad`, `boosting`, `turboRushTimer`, `spinShieldTimer`, `ghostTimer`, `frostTimer`, `hitTimer`, `weaponCooldown`, `spinHitCooldowns`, and `spinHitRecordedTargets` on both elimination and respawn (`combat.ts`).
+- Fixed floating airborne mines: `pop_mine` now falls under `PHYSICS_CONFIG.gravity` to `groundHeight + 0.2` before counting down `armTimerSec` and arming.
+- Fixed projectile cap wasting ammo: `fireWeapon` checks `maxProjectilesPerRoom` (`120`) BEFORE consuming ammo, cooldown, or `shotsFired` and returns `false` cleanly when full.
+- Enforced `GAME_CONFIG.maxMinesPerRoom` (`36`) oldest-first in `fireWeapon`.
+- Fixed spinning shield accuracy exceeding 100% on repeat collisions: `fireWeapon` counts 1 `shotsFired` per activation and clears `spinHitRecordedTargets`, so `applyDamage` increments `shotsHit` at most once per distinct target per activation.
+- Fixed late joiners and leavers during `results`/`celebration`/`finished` (`arenaWorld.ts`): `finishOrder` stays synchronized with `ctx.karts` on `addHumanPlayer` / `removePlayer` so `activePlayerCount` matches the snapshot kart list.
+- **Verification (Phase 3)**:
+  - Verified all 9 tests in `tests/unit/phase3_bugs.test.ts` failed (`9/9 failed`) before the fixes and passed (`9/9 passed`) afterward.
+  - `npm run typecheck`: passed across all 4 workspaces.
+  - `npm test`: passed (**8/8 legacy tests + 42/42 Vitest tests across 9 files**).
+  - `npm run test:e2e`: passed cleanly.
 
 ## Phase 2 — Distinct Weapon Visuals, Effects, Audio & HUD (2026-12-09)
 - Added `apps/client/src/rendering/WeaponVisuals.ts` with `createWeaponVisual(weaponId)` returning a `THREE.Group` with `.update(dt, state)` and `.dispose()` for all 14 weapons, cached shared/merged geometries & materials (`mergeGeometries`), zero per-frame allocations, pooled projectile groups, and `InstancedMesh` batches (`128` capacity) for `pulse_blaster` bolts/cores/tracers and `scatter_burst` pellets/tracers.

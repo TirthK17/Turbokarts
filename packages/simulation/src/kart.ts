@@ -76,6 +76,7 @@ export interface KartEntity {
   lastAttackerId: string | null;
   lastDamagedAt: number;
   spinHitCooldowns: Map<string, number>;
+  spinHitRecordedTargets: Set<string>;
 }
 
 export function createKartEntity(
@@ -143,6 +144,7 @@ export function createKartEntity(
     lastAttackerId: null,
     lastDamagedAt: -999,
     spinHitCooldowns: new Map(),
+    spinHitRecordedTargets: new Set(),
   };
 }
 

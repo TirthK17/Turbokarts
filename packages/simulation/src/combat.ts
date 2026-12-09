@@ -1,5 +1,6 @@
 import {
   GAME_CONFIG,
+  PHYSICS_CONFIG,
   WEAPONS,
   rollRandomWeapon,
   type ExplosionEvent,
@@ -20,6 +21,7 @@ export interface ProjectileEntity extends ProjectileSnapshot {
   knockback: number;
   turnRate: number;
   slowDurationSec: number;
+  armTimerSec?: number;
 }
 
 export interface CombatContext {
@@ -129,7 +131,8 @@ export function applyDamage(
   weaponId: WeaponId | 'hazard',
   knockX = 0,
   knockZ = 0,
-  slowDurationSec = 0
+  slowDurationSec = 0,
+  countShotHit = true
 ): boolean {
   if (!victim.alive || victim.spawnProtection > 0 || rawDamage <= 0) return false;
   if (attackerId === victim.id && weaponId !== 'pop_mine') return false;
@@ -143,20 +146,23 @@ export function applyDamage(
   victim.hitTimer = 0.28;
 
   let remainingDamage = rawDamage;
+  let shieldAbsorbed = 0;
   if (victim.shieldHp > 0) {
-    const absorbed = Math.min(victim.shieldHp, remainingDamage);
-    victim.shieldHp -= absorbed;
-    remainingDamage -= absorbed;
+    shieldAbsorbed = Math.min(victim.shieldHp, remainingDamage);
+    victim.shieldHp -= shieldAbsorbed;
+    remainingDamage -= shieldAbsorbed;
   }
 
+  const hpRemoved = Math.min(victim.hp, remainingDamage);
   victim.hp = Math.max(0, victim.hp - remainingDamage);
-  victim.damageTaken += rawDamage;
+  const actualDamage = shieldAbsorbed + hpRemoved;
+  victim.damageTaken += actualDamage;
 
   if (attackerId && attackerId !== victim.id) {
     const attacker = ctx.karts.get(attackerId);
     if (attacker) {
-      attacker.damageDealt += rawDamage;
-      attacker.shotsHit += 1;
+      attacker.damageDealt += actualDamage;
+      if (countShotHit) attacker.shotsHit += 1;
     }
     victim.recentDamagers.set(attackerId, ctx.simTimeSec);
     victim.lastAttackerId = attackerId;
@@ -196,31 +202,41 @@ function processElimination(
   victim.vz = 0;
   victim.drifting = false;
   victim.driftCharge = 0;
+  victim.driftBoostTimer = 0;
+  victim.padTimer = 0;
+  victim.onPad = false;
+  victim.boosting = false;
   victim.weaponId = null;
   victim.weaponAmmo = 0;
+  victim.weaponCooldown = 0;
   victim.spinShieldTimer = 0;
   victim.turboRushTimer = 0;
   victim.ghostTimer = 0;
   victim.frostTimer = 0;
+  victim.hitTimer = 0;
+  victim.spinHitCooldowns.clear();
+  victim.spinHitRecordedTargets.clear();
   victim.deaths += 1;
   victim.streak = 0;
   victim.respawnTimer = GAME_CONFIG.respawnDelaySec;
 
-  // Environmental/self-damage uses recent-damage attribution only within window
+  // Environmental hazards check recent enemy damager; own-mine self-kills credit owner without streak/kill point
+  const isSelfElimination = directAttackerId === victim.id;
   let killerId = directAttackerId;
   if (
-    (!killerId || killerId === victim.id) &&
+    !isSelfElimination &&
+    !killerId &&
     victim.lastAttackerId &&
     ctx.simTimeSec - victim.lastDamagedAt <= GAME_CONFIG.recentDamageWindowSec
   ) {
     killerId = victim.lastAttackerId;
   }
-  if (killerId === victim.id) killerId = null;
+  if (!isSelfElimination && killerId === victim.id) killerId = null;
 
-  let killerName = 'Arena Hazard';
+  let killerName = isSelfElimination ? victim.name : 'Arena Hazard';
   let banner: string | undefined;
 
-  if (killerId) {
+  if (killerId && killerId !== victim.id) {
     const killer = ctx.karts.get(killerId);
     if (killer) {
       killer.kills += 1;
@@ -275,88 +291,54 @@ export function fireWeapon(ctx: CombatContext, kart: KartEntity): boolean {
   }
 
   const def = WEAPONS[kart.weaponId];
-  kart.weaponAmmo -= 1;
-  kart.weaponCooldown = def.cooldownSec;
-  kart.shotsFired += 1;
-
   const sinY = Math.sin(kart.yaw);
   const cosY = Math.cos(kart.yaw);
 
-  if (def.id === 'repair_kit') {
-    kart.hp = Math.min(kart.maxHp, kart.hp + (def.healHp ?? 35));
-    ctx.events.push({
-      id: nextId(ctx, 'heal'),
-      x: kart.x,
-      y: kart.y + 1,
-      z: kart.z,
-      radius: 2.0,
-      color: def.color,
-      kind: 'pickup',
-      weaponId: def.id,
-    });
-  } else if (def.id === 'protective_bubble') {
-    kart.shieldHp = Math.max(kart.shieldHp, def.shieldHp ?? 60);
-  } else if (def.id === 'turbo_rush') {
-    kart.turboRushTimer = Math.max(kart.turboRushTimer, def.durationSec ?? 3.5);
-  } else if (def.id === 'ghost_drive') {
-    kart.ghostTimer = Math.max(kart.ghostTimer, def.durationSec ?? 4.0);
-  } else if (def.id === 'spinning_shield') {
-    kart.spinShieldTimer = Math.max(kart.spinShieldTimer, def.durationSec ?? 6.0);
-  } else if (def.id === 'shock_ring') {
-    ctx.events.push({
-      id: nextId(ctx, 'shock'),
-      x: kart.x,
-      y: kart.y + 0.7,
-      z: kart.z,
-      radius: def.splashRadius,
-      color: def.color,
-      kind: 'shock_ring',
-      weaponId: def.id,
-    });
-    for (const target of ctx.karts.values()) {
-      if (target.id === kart.id || !target.alive) continue;
-      const dx = target.x - kart.x;
-      const dz = target.z - kart.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= def.splashRadius && Math.abs(target.y - kart.y) < 3.5) {
-        const nx = dist > 0.01 ? dx / dist : 1;
-        const nz = dist > 0.01 ? dz / dist : 0;
-        const scale = 1 - (dist / def.splashRadius) * 0.45;
-        applyDamage(
-          ctx,
-          target,
-          kart.id,
-          Math.round(def.damage * scale),
-          def.id,
-          nx * def.knockback * scale,
-          nz * def.knockback * scale
-        );
-      }
+  if (def.id === 'pop_mine') {
+    let mineCount = 0;
+    for (const pr of ctx.projectiles) {
+      if (pr.weaponId === 'pop_mine') mineCount += 1;
     }
-  } else if (def.id === 'pop_mine') {
-    if (ctx.projectiles.length < GAME_CONFIG.maxProjectilesPerRoom) {
-      ctx.projectiles.push({
-        id: nextId(ctx, 'mine'),
-        ownerId: kart.id,
-        weaponId: def.id,
-        x: kart.x - sinY * 2.5,
-        y: kart.y + 0.4,
-        z: kart.z - cosY * 2.5,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        radius: def.projectileRadius,
-        armed: false,
-        ttl: def.lifetimeSec,
-        bouncesRemaining: 0,
-        damage: def.damage,
-        splashRadius: def.splashRadius,
-        knockback: def.knockback,
-        turnRate: 0,
-        slowDurationSec: 0,
-      });
+    while (mineCount >= GAME_CONFIG.maxMinesPerRoom) {
+      const oldestIdx = ctx.projectiles.findIndex((pr) => pr.weaponId === 'pop_mine');
+      if (oldestIdx < 0) break;
+      ctx.projectiles.splice(oldestIdx, 1);
+      mineCount -= 1;
     }
-  } else {
+    if (ctx.projectiles.length >= GAME_CONFIG.maxProjectilesPerRoom) {
+      return false;
+    }
+    kart.weaponAmmo -= 1;
+    kart.weaponCooldown = def.cooldownSec;
+    kart.shotsFired += 1;
+    ctx.projectiles.push({
+      id: nextId(ctx, 'mine'),
+      ownerId: kart.id,
+      weaponId: def.id,
+      x: kart.x - sinY * 2.5,
+      y: kart.y + 0.4,
+      z: kart.z - cosY * 2.5,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      radius: def.projectileRadius,
+      armed: false,
+      armTimerSec: def.armDelaySec ?? 0.85,
+      ttl: def.lifetimeSec,
+      bouncesRemaining: 0,
+      damage: def.damage,
+      splashRadius: def.splashRadius,
+      knockback: def.knockback,
+      turnRate: 0,
+      slowDurationSec: 0,
+    });
+  } else if (def.category === 'projectile') {
+    if (ctx.projectiles.length >= GAME_CONFIG.maxProjectilesPerRoom) {
+      return false;
+    }
+    kart.weaponAmmo -= 1;
+    kart.weaponCooldown = def.cooldownSec;
+    kart.shotsFired += 1;
     const count = def.pelletCount ?? 1;
     const spread = def.spreadAngle ?? 0;
     for (let i = 0; i < count; i++) {
@@ -385,6 +367,65 @@ export function fireWeapon(ctx: CombatContext, kart: KartEntity): boolean {
         turnRate: def.turnRate ?? 0,
         slowDurationSec: def.slowDurationSec ?? 0,
       });
+    }
+  } else {
+    kart.weaponAmmo -= 1;
+    kart.weaponCooldown = def.cooldownSec;
+    kart.shotsFired += 1;
+
+    if (def.id === 'repair_kit') {
+      kart.hp = Math.min(kart.maxHp, kart.hp + (def.healHp ?? 35));
+      ctx.events.push({
+        id: nextId(ctx, 'heal'),
+        x: kart.x,
+        y: kart.y + 1,
+        z: kart.z,
+        radius: 2.0,
+        color: def.color,
+        kind: 'pickup',
+        weaponId: def.id,
+      });
+    } else if (def.id === 'protective_bubble') {
+      kart.shieldHp = Math.max(kart.shieldHp, def.shieldHp ?? 60);
+    } else if (def.id === 'turbo_rush') {
+      kart.turboRushTimer = Math.max(kart.turboRushTimer, def.durationSec ?? 3.5);
+    } else if (def.id === 'ghost_drive') {
+      kart.ghostTimer = Math.max(kart.ghostTimer, def.durationSec ?? 4.0);
+    } else if (def.id === 'spinning_shield') {
+      kart.spinShieldTimer = Math.max(kart.spinShieldTimer, def.durationSec ?? 6.0);
+      kart.spinHitCooldowns.clear();
+      kart.spinHitRecordedTargets.clear();
+    } else if (def.id === 'shock_ring') {
+      ctx.events.push({
+        id: nextId(ctx, 'shock'),
+        x: kart.x,
+        y: kart.y + 0.7,
+        z: kart.z,
+        radius: def.splashRadius,
+        color: def.color,
+        kind: 'shock_ring',
+        weaponId: def.id,
+      });
+      for (const target of ctx.karts.values()) {
+        if (target.id === kart.id || !target.alive) continue;
+        const dx = target.x - kart.x;
+        const dz = target.z - kart.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= def.splashRadius && Math.abs(target.y - kart.y) < 3.5) {
+          const nx = dist > 0.01 ? dx / dist : 1;
+          const nz = dist > 0.01 ? dz / dist : 0;
+          const scale = 1 - (dist / def.splashRadius) * 0.45;
+          applyDamage(
+            ctx,
+            target,
+            kart.id,
+            Math.round(def.damage * scale),
+            def.id,
+            nx * def.knockback * scale,
+            nz * def.knockback * scale
+          );
+        }
+      }
     }
   }
 
@@ -473,6 +514,20 @@ export function stepCombat(ctx: CombatContext, dt: number): void {
         kart.shieldHp = 0;
         kart.weaponId = null;
         kart.weaponAmmo = 0;
+        kart.weaponCooldown = 0;
+        kart.drifting = false;
+        kart.driftCharge = 0;
+        kart.driftBoostTimer = 0;
+        kart.padTimer = 0;
+        kart.onPad = false;
+        kart.boosting = false;
+        kart.turboRushTimer = 0;
+        kart.spinShieldTimer = 0;
+        kart.ghostTimer = 0;
+        kart.frostTimer = 0;
+        kart.hitTimer = 0;
+        kart.spinHitCooldowns.clear();
+        kart.spinHitRecordedTargets.clear();
         kart.alive = true;
         kart.spawnProtection = GAME_CONFIG.spawnProtectionSec;
         kart.lastGroundedPos = { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw };
@@ -489,7 +544,19 @@ export function stepCombat(ctx: CombatContext, dt: number): void {
         if (dist <= 2.9 && Math.abs(other.y - kart.y) < 2.0) {
           const nx = dist > 0.01 ? (other.x - kart.x) / dist : 1;
           const nz = dist > 0.01 ? (other.z - kart.z) / dist : 0;
-          applyDamage(ctx, other, kart.id, def.damage, 'spinning_shield', nx * def.knockback, nz * def.knockback);
+          const countHit = other.spawnProtection <= 0 && !kart.spinHitRecordedTargets.has(other.id);
+          applyDamage(
+            ctx,
+            other,
+            kart.id,
+            def.damage,
+            'spinning_shield',
+            nx * def.knockback,
+            nz * def.knockback,
+            0,
+            countHit
+          );
+          if (countHit) kart.spinHitRecordedTargets.add(other.id);
           kart.spinHitCooldowns.set(other.id, 0.7);
         }
       }
@@ -504,8 +571,21 @@ export function stepCombat(ctx: CombatContext, dt: number): void {
 
     if (p.weaponId === 'pop_mine') {
       const def = WEAPONS.pop_mine;
-      if (!p.armed && p.ttl <= def.lifetimeSec - (def.armDelaySec ?? 0.85)) {
-        p.armed = true;
+      const g = sampleGroundHeight(ctx.map, p.x, p.y + 0.5, p.z);
+      const restY = g.height + 0.2;
+      if (p.y > restY + 0.01) {
+        p.vy -= PHYSICS_CONFIG.gravity * dt;
+        p.y = Math.max(restY, p.y + p.vy * dt);
+        if (p.y <= restY) p.vy = 0;
+      } else {
+        p.y = restY;
+        p.vy = 0;
+        if (!p.armed) {
+          p.armTimerSec = Math.max(0, (p.armTimerSec ?? (def.armDelaySec ?? 0.85)) - dt);
+          if (p.armTimerSec <= 0) {
+            p.armed = true;
+          }
+        }
       }
       let triggered = false;
       if (p.armed) {

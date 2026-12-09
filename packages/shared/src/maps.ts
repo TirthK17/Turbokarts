@@ -151,10 +151,10 @@ function buildRingWaypoints(radiusX: number, radiusZ: number): NavWaypoint[] {
     [34, 0, 0], // 14 east ramp base
     [0, 0, 34], // 15 south ramp base
     [-34, 0, 0], // 16 west ramp base
-    [28, 0, -28], // 17 NE quadrant
-    [28, 0, 28], // 18 SE quadrant
-    [-28, 0, 28], // 19 SW quadrant
-    [-28, 0, -28], // 20 NW quadrant
+    [36, 0, -36], // 17 NE quadrant (clear of corner obstacle)
+    [36, 0, 36], // 18 SE quadrant (clear of corner obstacle)
+    [-36, 0, 36], // 19 SW quadrant (clear of corner obstacle)
+    [-36, 0, -36], // 20 NW quadrant (clear of corner obstacle)
   ];
   const nodes: NavWaypoint[] = pts.map(([x, y, z], id) => ({ id, x, y, z, neighbors: [] }));
   for (let i = 0; i < 12; i++) {
