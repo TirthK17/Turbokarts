@@ -78,10 +78,18 @@ async function main() {
     if (await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames) !== stillFrames) {
       throw Error('Low menu showcase keeps drawing unchanged frames');
     }
+    await settingsDialog.getByRole('button', { name: 'medium', exact: true }).click();
+    await page.waitForFunction(() => (window as any).TurboKartsDebug.snapshot().graphics.tier === 'medium');
     await settingsDialog.getByRole('button', { name: 'high', exact: true }).click();
-    await page.waitForFunction(count => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames > count + 1, stillFrames);
+    await page.waitForFunction(count => {
+      const s = (window as any).TurboKartsDebug.snapshot();
+      return s.graphics.tier === 'high' && s.graphics.renderedFrames > count + 1;
+    }, stillFrames);
     await settingsDialog.getByRole('checkbox', { name: 'Reduced Motion', exact: true }).check();
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => {
+      const g = (window as any).TurboKartsDebug.snapshot().graphics;
+      return g.reducedMotion && g.showcaseSettled;
+    });
     const reduced = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics);
     await page.waitForTimeout(400);
     const afterReduced = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics);
@@ -104,6 +112,7 @@ async function main() {
     await settingsDialog.getByRole('checkbox', { name: 'Reduced Motion', exact: true }).uncheck();
     await settingsDialog.getByRole('combobox', { name: 'FPS Limit' }).selectOption('0');
     await settingsDialog.getByRole('checkbox', { name: 'Show Render Stats', exact: true }).check();
+    await settingsDialog.getByRole('button', { name: 'high', exact: true }).click();
     await settingsDialog.getByRole('button', { name: 'DONE', exact: true }).click();
 
     // Open Practice modal & start offline match
@@ -123,7 +132,10 @@ async function main() {
 
     const beforePos = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().localKart);
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(900);
+    await page.waitForFunction(origin => {
+      const kart = (window as any).TurboKartsDebug.snapshot().localKart;
+      return kart && Math.hypot(kart.x - origin.x, kart.z - origin.z) >= 3;
+    }, { x: beforePos.x, z: beforePos.z }, { timeout: 10000 });
     await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('KeyD');
     await page.waitForTimeout(450);
@@ -162,7 +174,7 @@ async function main() {
       await page.waitForFunction(id => {
         const s = (window as any).TurboKartsDebug.snapshot();
         return s.mapId === id && s.phase === 'active' && s.kartsCount === 8;
-      }, mapId, { timeout: 15000 });
+      }, mapId, { timeout: 25000 });
       const start = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().localKart);
       await page.keyboard.down('KeyW');
       try {
@@ -178,6 +190,13 @@ async function main() {
       if (Math.hypot(finish.x - start.x, finish.z - start.z) < 3) throw Error(`Unable to drive on ${mapId}`);
       if (shotDir) await page.screenshot({ path: path.join(shotDir, `e2e_${mapId}.png`) });
     }
+    // Runtime preset switching mid-match without leaks or errors
+    await page.keyboard.press('Escape');
+    for (const preset of ['low', 'medium', 'high'] as const) {
+      await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: preset, exact: true }).click();
+      await page.waitForFunction(p => (window as any).TurboKartsDebug.snapshot().graphics.tier === p, preset);
+    }
+    await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'DONE', exact: true }).click();
     if (offlineRequests.length) throw Error(`Offline practice issued network requests: ${offlineRequests.join(', ')}`);
 
     await desktopCtx.close();

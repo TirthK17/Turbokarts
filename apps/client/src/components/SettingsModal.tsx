@@ -257,25 +257,30 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-bold">
                 {(
                   [
-                    ['shadows', 'Shadows'],
-                    ['bloom', 'Pickup Glow'],
-                    ['antialiasing', 'Anti-Aliasing (on reload)'],
-                    ['adaptiveResolution', 'Adaptive Resolution'],
+                    ['shadows', 'Shadows', 'Dynamic shadow casting on karts & tall props.'],
+                    ['bloom', 'Glow', 'Real bloom on High; lightweight pickup glow on Low/Medium.'],
+                    ['antialiasing', 'Anti-Aliasing (on reload)', 'Smooths stair-stepped edges on supported displays.'],
+                    ['adaptiveResolution', 'Adaptive Resolution', 'Adjusts scale dynamically to protect target frame rate.'],
                   ] as const
-                ).map(([key, label]) => (
+                ).map(([key, label, hint]) => (
                   <label
                     key={key}
-                    className="flex items-center justify-between rounded-xl bg-slate-800/60 px-3 py-2.5 cursor-pointer"
+                    title={hint}
+                    className="flex flex-col justify-between gap-1 rounded-xl bg-slate-800/60 px-3 py-2.5 cursor-pointer"
                   >
-                    <span>{label}</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(settings[key])}
-                      onChange={(e) =>
-                        updateSettings({ graphicsPreset: 'custom', [key]: e.target.checked })
-                      }
-                      className="h-4 w-4 accent-cyan-400"
-                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{label}</span>
+                      <input
+                        type="checkbox"
+                        aria-label={label}
+                        checked={Boolean(settings[key])}
+                        onChange={(e) =>
+                          updateSettings({ graphicsPreset: 'custom', [key]: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-cyan-400"
+                      />
+                    </div>
+                    <span className="text-[10px] font-normal leading-tight text-slate-400">{hint}</span>
                   </label>
                 ))}
                 {(

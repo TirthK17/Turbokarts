@@ -82,7 +82,7 @@ export const PRESET_DESCRIPTIONS: Record<GraphicsPreset, string> = {
   auto: 'Recommended for this device using hardware and frame timing.',
   low: 'Lower resolution, fewer effects and a still menu showcase to save GPU work.',
   medium: 'Balanced resolution, shadows and effects.',
-  high: 'Full scenery, particles, animated water and pickup glow.',
+  high: 'Full scenery, particles, animated water and emissive glow.',
   ultra: 'High detail with increased render resolution for sharper edges.',
   custom: 'Your individual graphics choices. Select a preset to reset graphics only.',
 };

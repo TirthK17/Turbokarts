@@ -17,6 +17,7 @@ import { buildKartVisualRig, disposeKartVisualRig, updateKartVisualRig, type Kar
 import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './MapMeshBuilder.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import { AdaptiveResolution } from './AdaptiveResolution.js';
+import { GlowPass, getGlowConfigForMap } from './GlowPass.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
 import { WeaponVisualPool } from './WeaponVisuals.js';
@@ -65,6 +66,10 @@ export class ArenaRenderer {
   private shockRings: ShockRingVisual[] = [];
   private scorches: GroundScorch[] = [];
   private mysteryBoxTex: THREE.CanvasTexture;
+  private glowPass: GlowPass | null = null;
+  private glowDisabledByPerf = false;
+  private lastFrameDrawCalls = 0;
+  private lastFrameTriangles = 0;
   private lastAppliedPixelRatio = -1;
   private lastViewportW = 0;
   private lastViewportH = 0;
@@ -166,6 +171,57 @@ export class ArenaRenderer {
     }
   }
 
+  private shouldUseGlowPass(): boolean {
+    const tier = getRenderTier(this.settings);
+    return (tier === 'high' || tier === 'ultra') && this.settings.bloom && !this.glowDisabledByPerf;
+  }
+
+  private syncGlowPass(): void {
+    if (!this.shouldUseGlowPass()) {
+      if (this.glowPass) {
+        this.glowPass.dispose();
+        this.glowPass = null;
+      }
+      return;
+    }
+    if (!this.glowPass) {
+      this.glowPass = new GlowPass(this.renderer, this.settings.antialiasing);
+    }
+    if (!this.glowPass.isSupported()) {
+      this.glowDisabledByPerf = true;
+      this.glowPass.dispose();
+      this.glowPass = null;
+    }
+  }
+
+  private renderSceneWithOptionalGlow(isShowcase: boolean): void {
+    if (this.isAdaptiveActive() && this.adaptiveRes.overloadedAtFloor && !this.glowDisabledByPerf) {
+      this.glowDisabledByPerf = true;
+      if (this.glowPass) {
+        this.glowPass.dispose();
+        this.glowPass = null;
+      }
+      console.warn('[ArenaRenderer] Adaptive resolution reached floor under load; disabling GlowPass fallback.');
+    }
+    this.syncGlowPass();
+    if (this.glowPass && this.shouldUseGlowPass()) {
+      if (isShowcase) {
+        this.glowPass.setStrengthAndThreshold(0.42, 1.04);
+      } else {
+        const cfg = getGlowConfigForMap(this.currentMapId);
+        this.glowPass.setStrengthAndThreshold(cfg.strength, cfg.threshold);
+      }
+      if (this.glowPass.render(this.scene, this.camera, this.settings.antialiasing)) {
+        this.lastFrameDrawCalls = this.glowPass.lastDrawCalls;
+        this.lastFrameTriangles = this.glowPass.lastTriangles;
+        return;
+      }
+    }
+    this.renderer.render(this.scene, this.camera);
+    this.lastFrameDrawCalls = this.renderer.info.render.calls;
+    this.lastFrameTriangles = this.renderer.info.render.triangles;
+  }
+
   applySettings(settings: GameSettings): void {
     const prev = this.settings;
     const rebuildMap = prev.environmentDetail !== settings.environmentDetail;
@@ -189,6 +245,9 @@ export class ArenaRenderer {
     } else if (!prevAdaptive || presetChanged) {
       this.adaptiveRes.suspend();
     }
+    if (presetChanged || prev.bloom !== settings.bloom || !settings.adaptiveResolution) {
+      this.glowDisabledByPerf = false;
+    }
     if (visualChanged) {
       this.lastShowcaseKey = '';
     }
@@ -198,6 +257,7 @@ export class ArenaRenderer {
     );
     this.applyEffectivePixelRatio();
     this.resizeIfNeeded();
+    this.syncGlowPass();
     this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
     if (rebuildMap && this.currentMapId) {
@@ -343,8 +403,8 @@ export class ArenaRenderer {
   getRenderStats() {
     return {
       scale: this.isAdaptiveActive() ? this.adaptiveRes.scale : 1,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
+      drawCalls: this.lastFrameDrawCalls || this.renderer.info.render.calls,
+      triangles: this.lastFrameTriangles || this.renderer.info.render.triangles,
       pixelRatio: this.renderer.getPixelRatio(),
     };
   }
@@ -352,15 +412,17 @@ export class ArenaRenderer {
   getDiagnostics() {
     return {
       tier: getRenderTier(this.settings),
+      reducedMotion: this.settings.reducedMotion,
       pixelRatio: this.renderer.getPixelRatio(),
       adaptiveScale: this.isAdaptiveActive() ? this.adaptiveRes.scale : 1,
       adaptiveOverloaded: this.isAdaptiveActive() ? this.adaptiveRes.overloadedAtFloor : false,
+      glowActive: Boolean(this.shouldUseGlowPass() && this.glowPass?.isSupported()),
       showcaseSettled: this.lastShowcaseKey !== '',
       renderedFrames: this.renderedFrames,
       cameraFov: this.camera.fov,
       showcaseWheelRotation: this.showcaseKart?.wheels[0]?.rotation.x ?? 0,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
+      drawCalls: this.lastFrameDrawCalls || this.renderer.info.render.calls,
+      triangles: this.lastFrameTriangles || this.renderer.info.render.triangles,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
       programs: this.renderer.info.programs?.length ?? 0,
@@ -424,7 +486,7 @@ export class ArenaRenderer {
     const camX = isGarage ? -0.3 : -0.6;
     this.camera.position.set(camX, 6.35, 4.5 + camDist);
     this.camera.lookAt(camX + 0.5, 5.05, 4.5);
-    this.renderer.render(this.scene, this.camera);
+    this.renderSceneWithOptionalGlow(true);
     this.renderedFrames++;
   }
 
@@ -586,7 +648,7 @@ export class ArenaRenderer {
     }
 
     this.animateEnvironment(timeSec, dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderSceneWithOptionalGlow(false);
     this.renderedFrames++;
   }
 
@@ -736,6 +798,8 @@ export class ArenaRenderer {
       if (node instanceof THREE.Mesh) { node.geometry.dispose(); node.material.dispose(); }
     });
     this.sunLight.shadow.dispose();
+    this.glowPass?.dispose();
+    this.glowPass = null;
     this.particles.dispose();
     this.groundEffects.dispose();
     this.mysteryBoxTex.dispose();
