@@ -874,7 +874,8 @@ export class WeaponVisualPool {
             '#e2e8f0',
             0.46,
             0.55,
-            -0.8
+            -0.8,
+            'smoke'
           );
         } else if (p.weaponId === 'seeker_orb') {
           const spiral = entry.age * 16;
@@ -892,7 +893,8 @@ export class WeaponVisualPool {
             '#e879f9',
             0.34,
             0.45,
-            0
+            0,
+            'smoke'
           );
         } else if (p.weaponId === 'frost_pulse') {
           particles.emit(
@@ -905,7 +907,8 @@ export class WeaponVisualPool {
             '#bae6fd',
             0.42,
             0.55,
-            0.5
+            0.5,
+            'smoke'
           );
         } else if (p.weaponId === 'meteor_orb') {
           particles.emit(
@@ -918,10 +921,11 @@ export class WeaponVisualPool {
             '#fb923c',
             0.65,
             0.5,
-            -1.5
+            -1.5,
+            'fire'
           );
         } else if (p.weaponId === 'bubble_bomb' && Math.random() < 0.45) {
-          particles.emit(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.24, 0.4, -1.2);
+          particles.emit(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.24, 0.4, -1.2, 'spark');
         }
       }
     }

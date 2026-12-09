@@ -192,6 +192,10 @@ export class ArenaRenderer {
     if (visualChanged) {
       this.lastShowcaseKey = '';
     }
+    this.particles.setQuality(
+      settings.graphicsPreset === 'custom' ? settings.particles : getRenderTier(settings),
+      settings.reducedMotion
+    );
     this.applyEffectivePixelRatio();
     this.resizeIfNeeded();
     this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
@@ -278,47 +282,53 @@ export class ArenaRenderer {
   }
 
   triggerEvents(events: ExplosionEvent[], map: MapDefinition): void {
-    const pScale = this.settings.particles === 'low' ? 0.35 : this.settings.particles === 'medium' ? 0.7 : 1.0;
+    const allowSecondary = this.settings.particles !== 'low';
     for (const ev of events) {
       if (ev.kind === 'elimination' || ev.kind === 'explosion') {
         if (ev.weaponId === 'bubble_bomb') {
-          if (this.settings.particles !== 'low') {
-            this.particles.emitBurst(ev.x, ev.y, ev.z, '#fbcfe8', Math.round(18 * pScale), 11, 0.55);
-            this.particles.emitBurst(ev.x, ev.y, ev.z, '#67e8f9', Math.round(10 * pScale), 9, 0.42);
+          if (allowSecondary) {
+            this.particles.emitBurst(ev.x, ev.y, ev.z, '#fbcfe8', 18, 11, 0.55, 'spark');
+            this.particles.emitBurst(ev.x, ev.y, ev.z, '#67e8f9', 10, 9, 0.42, 'spark');
+          } else {
+            this.particles.emitBurst(ev.x, ev.y, ev.z, '#fbcfe8', 8, 9, 0.45, 'spark');
           }
           this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, '#ec4899', Math.max(3, ev.radius), 0.36, false);
           this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.34);
         } else if (ev.weaponId === 'meteor_orb') {
-          this.particles.emitBurst(ev.x, ev.y, ev.z, '#f43f5e', Math.max(8, Math.round(38 * pScale)), 18, 1.05);
-          if (this.settings.particles !== 'low') {
-            this.particles.emitBurst(ev.x, ev.y + 0.4, ev.z, '#fb923c', Math.round(18 * pScale), 12, 0.75);
+          this.particles.emitBurst(ev.x, ev.y, ev.z, '#f43f5e', 30, 18, 1.05, 'fire');
+          if (allowSecondary) {
+            this.particles.emitBurst(ev.x, ev.y + 0.4, ev.z, '#fb923c', 16, 12, 0.75, 'fire');
+            this.particles.emitBurst(ev.x, ev.y + 0.5, ev.z, '#94a3b8', 10, 8, 0.85, 'smoke');
             this.spawnScorch(ev.x, ev.y, ev.z, ev.radius, map);
           }
           this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, '#f43f5e', Math.max(5, ev.radius), 0.52, false);
           this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.85);
         } else if (ev.weaponId === 'turbo_rocket' || ev.weaponId === 'pop_mine') {
-          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(6, Math.round(28 * pScale)), 15, 0.88);
-          if (this.settings.particles !== 'low') {
+          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, 24, 15, 0.88, 'fire');
+          if (allowSecondary) {
+            this.particles.emitBurst(ev.x, ev.y + 0.4, ev.z, '#cbd5e1', 8, 7, 0.8, 'smoke');
             this.spawnScorch(ev.x, ev.y, ev.z, ev.radius, map);
           }
           this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, ev.color, Math.max(3.2, ev.radius), 0.4, false);
           this.shakeIntensity = Math.min(1.0, this.shakeIntensity + (ev.weaponId === 'turbo_rocket' ? 0.52 : 0.42));
         } else {
-          const count = Math.max(6, Math.round(24 * pScale));
-          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, count, 14, 0.85);
+          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, 20, 14, 0.85, 'fire');
+          if (allowSecondary) {
+            this.particles.emitBurst(ev.x, ev.y + 0.3, ev.z, '#cbd5e1', 6, 6, 0.72, 'smoke');
+          }
           this.shakeIntensity = Math.min(1.0, this.shakeIntensity + (ev.kind === 'elimination' ? 0.65 : 0.38));
         }
       } else if (ev.kind === 'frost') {
-        this.particles.emitBurst(ev.x, ev.y, ev.z, '#e0f2fe', Math.max(5, Math.round(18 * pScale)), 10, 0.52);
+        this.particles.emitBurst(ev.x, ev.y, ev.z, '#e0f2fe', 16, 10, 0.52, 'spark');
         this.spawnExpandingRing(ev.x, ev.y - 0.25, ev.z, '#38bdf8', 3.4, 0.34, false);
       } else if (ev.kind === 'pickup') {
-        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(4, Math.round(12 * pScale)), 8, 0.45);
+        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, 10, 8, 0.45, 'spark');
       } else if (ev.kind === 'hit') {
         const sparkCount = ev.weaponId === 'pulse_blaster' || ev.weaponId === 'scatter_burst' ? 4 : 8;
-        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(2, Math.round(sparkCount * pScale)), 7, 0.36);
+        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, sparkCount, 7, 0.36, 'spark');
       } else if (ev.kind === 'shock_ring') {
         this.spawnExpandingRing(ev.x, ev.y, ev.z, ev.color, ev.radius, 0.45, true);
-        if (this.settings.particles !== 'low') {
+        if (allowSecondary) {
           this.spawnScorch(ev.x, ev.y, ev.z, ev.radius * 0.7, map);
         }
         this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.38);
@@ -345,6 +355,7 @@ export class ArenaRenderer {
       pixelRatio: this.renderer.getPixelRatio(),
       adaptiveScale: this.isAdaptiveActive() ? this.adaptiveRes.scale : 1,
       adaptiveOverloaded: this.isAdaptiveActive() ? this.adaptiveRes.overloadedAtFloor : false,
+      showcaseSettled: this.lastShowcaseKey !== '',
       renderedFrames: this.renderedFrames,
       cameraFov: this.camera.fov,
       showcaseWheelRotation: this.showcaseKart?.wheels[0]?.rotation.x ?? 0,
@@ -500,6 +511,13 @@ export class ArenaRenderer {
         const s = Math.sin(ks.yaw);
         const c = Math.cos(ks.yaw);
         if (ks.drifting && Math.random() < 0.65) {
+          const driftColor =
+            ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier2
+              ? '#ffac45'
+              : ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier1
+              ? '#67e8ff'
+              : '#e0e9ef';
+          const driftKind = ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier1 ? 'spark' : 'smoke';
           this.particles.emit(
             ks.x - s * 1.1 + c * (Math.random() > 0.5 ? 0.85 : -0.85),
             ks.y + 0.25,
@@ -507,11 +525,11 @@ export class ArenaRenderer {
             (Math.random() - 0.5) * 2,
             1.4,
             (Math.random() - 0.5) * 2,
-            ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier2 ? '#ffac45' :
-              ks.driftCharge >= PHYSICS_CONFIG.driftChargeTier1 ? '#67e8ff' : '#e0e9ef',
+            driftColor,
             0.42,
             0.38,
-            2
+            2,
+            driftKind
           );
         }
         if (ks.boosting && Math.random() < 0.7) {
@@ -525,7 +543,8 @@ export class ArenaRenderer {
             '#22d3ee',
             0.35,
             0.25,
-            0
+            0,
+            'fire'
           );
         }
       }

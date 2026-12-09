@@ -71,7 +71,7 @@ async function main() {
     await settingsDialog.getByRole('combobox', { name: 'FPS Limit' }).selectOption('30');
     await page.waitForFunction(() => {
       const s = (window as any).TurboKartsDebug.snapshot();
-      return s.fps > 0 && s.fps <= 34 && s.graphics.tier === 'low';
+      return s.fps > 0 && s.fps <= 34 && s.graphics.tier === 'low' && s.graphics.showcaseSettled;
     });
     const stillFrames = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames);
     await page.waitForTimeout(450);
