@@ -322,11 +322,7 @@ export class GameSessionController {
         this.renderer.triggerEvents(events, MAPS[snap.mapId]);
       }
       const local = snap?.karts.find((k) => k.id === this.localId);
-      for (const ev of events) {
-        if (ev.kind === 'explosion' || ev.kind === 'elimination') {
-          this.sound.playExplosion(local, ev, ev.kind === 'elimination');
-        }
-      }
+      this.playEventsAudio(events, local);
     });
 
     room.onMessage('weapon_rolled', (msg: { weaponId: WeaponId }) => {
@@ -447,6 +443,38 @@ export class GameSessionController {
     }, 95);
   }
 
+  private playEventsAudio(
+    events: ExplosionEvent[],
+    local?: KartStateSnapshot | null
+  ): void {
+    for (const ev of events) {
+      if (ev.kind === 'explosion' || ev.kind === 'elimination') {
+        this.sound.playExplosion(local ?? undefined, ev, ev.kind === 'elimination', ev.weaponId);
+      } else if (ev.kind === 'shock_ring') {
+        this.sound.playExplosion(local ?? undefined, ev, false, 'shock_ring');
+      } else if (ev.kind === 'hit' || ev.kind === 'frost') {
+        this.sound.playWeaponHit(ev.weaponId, local ?? undefined, ev);
+      }
+    }
+  }
+
+  private isSeekerTargetingLocal(snap: MatchSnapshot): boolean {
+    const local = snap.karts.find((k) => k.id === this.localId);
+    if (!local || !local.alive) return false;
+    for (const p of snap.projectiles) {
+      if (p.weaponId !== 'seeker_orb' || p.ownerId === this.localId) continue;
+      const dx = local.x - p.x;
+      const dz = local.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 44 || Math.abs(local.y + 0.8 - p.y) > 5) continue;
+      const toKart = Math.atan2(dx, dz);
+      const pAng = Math.atan2(p.vx, p.vz);
+      const diff = Math.abs(Math.atan2(Math.sin(toKart - pAng), Math.cos(toKart - pAng)));
+      if (diff < 0.95) return true;
+    }
+    return false;
+  }
+
   private syncHudFromSnapshot(snap: MatchSnapshot, force: boolean): void {
     const sorted = sortLeaderboard(snap.karts);
     const local = snap.karts.find((k) => k.id === this.localId) ?? null;
@@ -459,6 +487,7 @@ export class GameSessionController {
       localKart: local,
       leaderboard: sorted,
       killFeed: snap.killFeed,
+      seekerLockWarning: this.isSeekerTargetingLocal(snap),
       pingMs: this.pingMs,
       fps: this.fpsValue,
       netDebug: this.netSmoother.getDebugMetrics(),
@@ -568,11 +597,7 @@ export class GameSessionController {
           const k = this.localSim.ctx.karts.get(this.localId);
           if (events.length > 0) {
             renderer.triggerEvents(events, this.localSim.map);
-            for (const ev of events) {
-              if (ev.kind === 'explosion' || ev.kind === 'elimination') {
-                this.sound.playExplosion(k, ev, ev.kind === 'elimination');
-              }
-            }
+            this.playEventsAudio(events, k);
           }
           if (input.fire && prevWeapon && k && k.shotsFired > shotsBefore) {
             this.sound.playWeaponFire(prevWeapon, k, k);
@@ -585,13 +610,16 @@ export class GameSessionController {
         this.hudSyncAcc = 0;
         this.processSnapshotFeedback(snap);
       }
-      const local = snap.karts.find((k) => k.id === this.localId);
+      const local = snap.karts.find((k) => k.id === this.localId) ?? null;
       this.sound.updateKartAudio(
         Boolean(local?.alive && snap.phase === 'active' && !pauseOffline),
         local?.speed ?? 0,
         Boolean(local?.boosting),
         Boolean(local?.drifting)
       );
+      if (!pauseOffline && snap.phase === 'active') {
+        this.sound.updateWeaponTravelAudio(snap, local, dt);
+      }
       renderer.renderMatch(snap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
       return snap;
     }
@@ -647,16 +675,23 @@ export class GameSessionController {
       this.netHudAcc += dt;
       if (this.netHudAcc >= 0.1) {
         this.netHudAcc = 0;
-        store.updateHud({ netDebug: this.netSmoother.getDebugMetrics(), fps: this.fpsValue });
+        store.updateHud({
+          netDebug: this.netSmoother.getDebugMetrics(),
+          fps: this.fpsValue,
+          ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
+        });
       }
       if (renderSnap) {
-        const local = renderSnap.karts.find((k) => k.id === this.localId);
+        const local = renderSnap.karts.find((k) => k.id === this.localId) ?? null;
         this.sound.updateKartAudio(
           Boolean(local?.alive && renderSnap.phase === 'active'),
           local?.speed ?? 0,
           Boolean(local?.boosting),
           Boolean(local?.drifting)
         );
+        if (renderSnap.phase === 'active') {
+          this.sound.updateWeaponTravelAudio(renderSnap, local, dt);
+        }
         renderer.renderMatch(renderSnap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
       }
       return renderSnap;

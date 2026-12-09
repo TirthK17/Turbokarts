@@ -26,6 +26,7 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "tsx scripts/run-e2e.ts",
     "test:lag": "tsx scripts/lag-test.ts",
+    "test:perf": "tsx scripts/perf-20karts-120proj.ts",
     "test:multiplayer": "tsx scripts/load-test-20.ts"
   },
   "devDependencies": {

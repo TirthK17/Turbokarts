@@ -5,6 +5,7 @@ import { isTouchCapableDevice, type InputManager } from '../engine/InputManager.
 import { useGameStore } from '../stores/gameStore.js';
 import { MinimapCanvas } from './MinimapCanvas.js';
 import { TouchControls } from './TouchControls.js';
+import { WeaponIcon } from './WeaponIcon.js';
 
 interface Props {
   inputManager: InputManager;
@@ -51,12 +52,42 @@ export function GameHud({
 
   return (
     <>
-      {/* Hit marker & damage vignette */}
+      {/* Hit marker, frost chill, turbo rush speed lines & damage vignette */}
+      {local?.alive && local.frostTimer > 0 && (
+        <div
+          data-testid="frost-hud-overlay"
+          className="pointer-events-none fixed inset-0 z-10 border-[10px] border-sky-300/45 shadow-[inset_0_0_90px_rgba(56,189,248,0.45)]"
+        />
+      )}
+      {local?.alive && local.turboRushTimer > 0 && !reduceMotion && (
+        <div
+          data-testid="turbo-speed-lines"
+          className="pointer-events-none fixed inset-0 z-10 opacity-45"
+          style={{
+            background:
+              'repeating-conic-gradient(from 0deg at 50% 50%, rgba(34,211,238,0.18) 0deg 2deg, transparent 2deg 15deg)',
+            maskImage: 'radial-gradient(circle, transparent 48%, black 88%)',
+            WebkitMaskImage: 'radial-gradient(circle, transparent 48%, black 88%)',
+          }}
+        />
+      )}
       {hud.damageFlashTimer > 0 && (
         <div
           className="pointer-events-none fixed inset-0 z-10 border-[12px] border-rose-500/45 transition-opacity"
           style={{ opacity: Math.min(1, hud.damageFlashTimer * 2) }}
         />
+      )}
+      {hud.seekerLockWarning && local?.alive && (
+        <div
+          data-testid="seeker-lock-warning"
+          className={`pointer-events-none fixed top-24 inset-x-0 z-25 flex justify-center ${
+            reduceMotion ? '' : 'animate-pulse'
+          }`}
+        >
+          <div className="rounded-full border border-fuchsia-400/70 bg-fuchsia-950/85 px-4 py-1 text-xs font-black tracking-widest text-fuchsia-200 shadow-lg">
+            LOCK-ON WARNING · INCOMING SEEKER
+          </div>
+        </div>
       )}
       {hud.hitMarkerTimer > 0 && (
         <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
@@ -239,24 +270,32 @@ export function GameHud({
         </div>
 
         {/* Weapon Slot & Ammo */}
-        <div className="rounded-2xl border-2 border-cyan-400/40 bg-slate-950/85 px-4 py-2.5 text-right backdrop-blur-md shadow-xl min-w-[138px]">
+        <div className="rounded-2xl border-2 border-cyan-400/40 bg-slate-950/85 px-3.5 py-2 text-right backdrop-blur-md shadow-xl min-w-[154px]">
           <div className="text-[9px] font-black tracking-widest text-slate-400">WEAPON SLOT</div>
           {hud.rouletteSpinning && rouletteDef ? (
-            <div className="animate-pulse text-sm sm:text-base font-black text-yellow-300">
-              ROLLING... {rouletteDef.shortName}
+            <div className="mt-1 flex items-center justify-end gap-2 animate-pulse">
+              <WeaponIcon weaponId={rouletteDef.id} size={28} />
+              <span className="text-sm sm:text-base font-black text-yellow-300">
+                {rouletteDef.shortName}
+              </span>
             </div>
           ) : weaponDef && local ? (
-            <div>
-              <div className="text-sm sm:text-base font-black" style={{ color: weaponDef.color }}>
-                {weaponDef.name.toUpperCase()}
+            <div className="mt-0.5 flex items-center justify-end gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-slate-900/90">
+                <WeaponIcon weaponId={weaponDef.id} size={30} />
               </div>
-              <div className="flex items-center justify-end gap-2">
-                <span className="text-xs font-bold text-slate-300">AMMO</span>
-                <span className="font-mono text-xl font-black text-yellow-300">{local.weaponAmmo}</span>
+              <div>
+                <div className="text-xs sm:text-sm font-black leading-tight" style={{ color: weaponDef.color }}>
+                  {weaponDef.name.toUpperCase()}
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-400">AMMO</span>
+                  <span className="font-mono text-lg font-black text-yellow-300 leading-none">{local.weaponAmmo}</span>
+                </div>
               </div>
             </div>
           ) : (
-            <div className="text-xs sm:text-sm font-bold text-slate-500">DRIVE INTO ? BOX</div>
+            <div className="text-xs sm:text-sm font-bold text-slate-500 py-1">DRIVE INTO ? BOX</div>
           )}
         </div>
       </div>

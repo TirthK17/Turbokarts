@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { MAPS } from '@tka/shared';
+import { MAPS, WEAPONS, GAME_CONFIG } from '@tka/shared';
+import { ArenaSimulation } from '@tka/simulation';
 import { GameHud } from './components/GameHud.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { SoundEngine } from './audio/SoundEngine.js';
@@ -119,6 +120,7 @@ export function App() {
 
     let raf = 0;
     let lastMs = performance.now();
+    let benchActive = false;
     const tick = (nowMs: number) => {
       const dt = Math.max(0.001, (nowMs - lastMs) / 1000);
       lastMs = nowMs;
@@ -127,7 +129,7 @@ export function App() {
       const state = useGameStore.getState();
       inputManager.setGameplayActive(state.screen === 'playing' && !state.settingsOpen);
 
-      if (renderer) {
+      if (renderer && !benchActive) {
         const input = inputManager.sample();
         controller.frame(dt, input, renderer);
       }
@@ -135,7 +137,7 @@ export function App() {
     };
     raf = requestAnimationFrame(tick);
 
-    // Read-only debug helper for Playwright E2E checks
+    // Read-only debug & stress-benchmark helper for Playwright E2E checks
     (window as unknown as Record<string, unknown>).TurboKartsDebug = {
       snapshot: () => {
         const s = useGameStore.getState();
@@ -153,6 +155,106 @@ export function App() {
           kartsCount: s.latestSnapshot?.karts.length ?? 0,
           boxesCount: s.latestSnapshot?.boxes.length ?? 0,
         };
+      },
+      bench20x120: async (frameCount = 60, preset?: 'low' | 'medium' | 'high') => {
+        const renderer = rendererRef.current;
+        if (!renderer) throw new Error('Renderer unavailable');
+        benchActive = true;
+        try {
+          const prevSettings = useGameStore.getState().settings;
+          if (preset) {
+            renderer.applySettings({
+              ...prevSettings,
+              graphicsPreset: preset,
+              shadows: preset !== 'low',
+              bloom: preset === 'high',
+              particles: preset,
+              waterQuality: preset === 'high' ? 'high' : 'low',
+              environmentDetail: preset,
+              renderScale: preset === 'low' ? 0.85 : 1.0,
+            });
+          }
+          const benchSim = new ArenaSimulation({
+            roomId: 'bench_20x120',
+            roomCode: 'BENCH0',
+            roomName: 'Stress Benchmark',
+            isPrivate: true,
+            mapId: 'tropical_turbo_bay',
+            botCount: 19,
+            seed: 77,
+          });
+          benchSim.addHumanPlayer('bench_local', 'BenchPlayer');
+          benchSim.startImmediately();
+          const projWeapons = [
+            'pulse_blaster',
+            'turbo_rocket',
+            'seeker_orb',
+            'scatter_burst',
+            'bubble_bomb',
+            'pop_mine',
+            'frost_pulse',
+            'meteor_orb',
+          ] as const;
+
+          const frameTimesMs: number[] = [];
+          const wallDeltasMs: number[] = [];
+          let prevWall = performance.now();
+          for (let f = 0; f < frameCount; f++) {
+            benchSim.setInput('bench_local', { throttle: 1, steer: 0.25, drift: false, fire: false, recover: false });
+            benchSim.step(GAME_CONFIG.simDt);
+            const snap = benchSim.getSnapshot(0);
+            snap.projectiles = Array.from({ length: GAME_CONFIG.maxProjectilesPerRoom }, (_, idx) => {
+              const wId = projWeapons[idx % projWeapons.length]!;
+              const def = WEAPONS[wId];
+              const ang = (idx / 120) * Math.PI * 2 + f * 0.02;
+              const radius = 14 + (idx % 34);
+              return {
+                id: `bench_p_${idx}`,
+                ownerId: snap.karts[idx % snap.karts.length]!.id,
+                weaponId: wId,
+                x: Math.cos(ang) * radius,
+                y: 1.0,
+                z: Math.sin(ang) * radius,
+                vx: Math.sin(ang) * def.projectileSpeed,
+                vy: 0,
+                vz: Math.cos(ang) * def.projectileSpeed,
+                radius: def.projectileRadius,
+                armed: true,
+                ttl: Math.max(0.2, def.lifetimeSec * 0.7),
+              };
+            });
+            const tStart = performance.now();
+            renderer.renderMatch(snap, 'bench_local', 'chase', f / 60, 1 / 60, false);
+            frameTimesMs.push(performance.now() - tStart);
+            await new Promise<void>((res) => requestAnimationFrame(() => res()));
+            const afterWall = performance.now();
+            if (f >= 5) wallDeltasMs.push(afterWall - prevWall);
+            prevWall = afterWall;
+          }
+          renderer.applySettings(prevSettings);
+          const sorted = [...frameTimesMs].sort((a, b) => a - b);
+          const avgMs = frameTimesMs.reduce((a, b) => a + b, 0) / frameTimesMs.length;
+          const p95Ms = sorted[Math.floor(sorted.length * 0.95)] ?? avgMs;
+          const avgWall = wallDeltasMs.reduce((a, b) => a + b, 0) / Math.max(1, wallDeltasMs.length);
+          return {
+            frames: frameTimesMs.length,
+            avgFrameMs: Number(avgMs.toFixed(2)),
+            p95FrameMs: Number(p95Ms.toFixed(2)),
+            avgWallMs: Number(avgWall.toFixed(2)),
+            wallFps: Number((1000 / Math.max(0.1, avgWall)).toFixed(1)),
+            approxRenderFps: Number((1000 / Math.max(0.1, avgMs)).toFixed(1)),
+            glRenderer: (() => {
+              try {
+                const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+                return gl ? String(gl.getParameter(gl.RENDERER)) : 'unknown';
+              } catch {
+                return 'unknown';
+              }
+            })(),
+          };
+        } finally {
+          benchActive = false;
+        }
       },
     };
 

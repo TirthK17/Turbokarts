@@ -39,6 +39,7 @@ export interface HudState {
   killFeed: KillFeedEntry[];
   rouletteWeapon: WeaponId | null;
   rouletteSpinning: boolean;
+  seekerLockWarning: boolean;
   bannerText: string | null;
   bannerColor: string;
   pingMs: number;
@@ -198,6 +199,7 @@ const INITIAL_HUD: HudState = {
   killFeed: [],
   rouletteWeapon: null,
   rouletteSpinning: false,
+  seekerLockWarning: false,
   bannerText: null,
   bannerColor: '#22d3ee',
   pingMs: 0,

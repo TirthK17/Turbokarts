@@ -1,7 +1,25 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Phase 1 Complete (Multiplayer Lag & Stutter Fixes), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+**v0.2.0 — Phase 2 Complete (Distinct Procedural Weapons, Audio & HUD Icons), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+
+## Phase 2 — Distinct Weapon Visuals, Effects, Audio & HUD (2026-12-09)
+- Added `apps/client/src/rendering/WeaponVisuals.ts` with `createWeaponVisual(weaponId)` returning a `THREE.Group` with `.update(dt, state)` and `.dispose()` for all 14 weapons, cached shared/merged geometries & materials (`mergeGeometries`), zero per-frame allocations, pooled projectile groups, and `InstancedMesh` batches (`128` capacity) for `pulse_blaster` bolts/cores/tracers and `scatter_burst` pellets/tracers.
+- Distinct weapon looks & behaviors wired through `ArenaRenderer.ts` and `KartMeshFactory.ts` (respecting `particles`, `bloom`, and `reducedMotion` settings; particle pool raised to `720` slots):
+  - `pulse_blaster` (velocity-aligned cyan core bolt + tracer streak + tiny spark hit), `turbo_rocket` (red/white finned missile with animated nozzle flame, grey smoke ribbon, shockwave ring + ground scorch & debris), `seeker_orb` (purple homing missile with sensor dome, canards, spiral smoke trail, and HUD `LOCK-ON WARNING`), `scatter_burst` (5-pellet yellow spread fading with distance + tiny sparks), `bubble_bomb` (translucent bubble enclosing dark fuse bomb with bounce arc wobble & soapy droplet burst), `pop_mine` (spiked disc settling on ground with proximity-accelerated blinking center light & clear pop), `frost_pulse` (faceted crystal ice spike + mist trail + crystalline ice shell on kart + frost HUD vignette), `shock_ring` (expanding electric arc ring + ground scorch), `spinning_shield` (3 saw-blades accelerating as timer expires), `meteor_orb` (rough magma rock + fire tail + projected ground target ring & shadow + heavy shake), `protective_bubble` (green dome pulsing on hit and popping on depletion), `turbo_rush` (flame jets, radial HUD speed lines & camera FOV kick), plus `repair_kit` & `ghost_drive` silhouettes.
+- Added optional `weaponId` metadata on `ExplosionEvent` (`packages/shared/src/protocol.ts`, `packages/simulation/src/combat.ts`) for weapon-specific impacts and WebAudio synthesis (`SoundEngine.ts`: unique fire, proximity travel, brittle frost/hit, and weapon explosions using `weaponVolume` & `sfxVolume`).
+- Added procedural SVG `<WeaponIcon>` (`apps/client/src/components/WeaponIcon.tsx`) to `GameHud.tsx` and touch `FIRE` button (`TouchControls.tsx`).
+- **Weapon Balance Suggestions (Unchanged in Phase 2)**:
+  - `meteor_orb` (`80` dmg, `7.2m` splash radius, `22` knockback) covers a wide horizontal corridor; reducing splash radius slightly (~`5.8–6.0m`) or adding a brief launch windup could make dodging via its ground warning reticle more rewarding.
+  - `scatter_burst` (`5 × 11 = 55` total pellet dmg vs `pulse_blaster` `20 × 6 = 120` max theoretical dmg) may favor long `pulse_blaster` trades unless `pulse_blaster` ammo or `scatter_burst` pellet damage is tuned later.
+- **Verification (Phase 2)**:
+  - `npm run typecheck`: passed across all 4 workspaces.
+  - `npm test`: passed (**8/8 legacy tests + 33/33 Vitest tests across 8 files**, adding 3 suites in `tests/unit/phase2_weapons.test.ts`).
+  - `npm run build` & `npm run test:e2e`: passed cleanly.
+  - `npm run test:perf` (20 karts + 120 active mixed projectiles in headless Chromium **software SwiftShader WebGL only**, `GL="WebKit WebGL"`):
+    - Desktop `1280x720` High preset: `cpuRenderAvg = 26.59 ms` (includes initial shader compile frame; steady `p95 = 11.1 ms` / ~90 CPU-FPS), SwiftShader `wallRafAvg = 194 ms` (`5.2 wall-fps`).
+    - Mobile `390x844` Low preset: `cpuRenderAvg = 10.72 ms` (`p95 = 7.6 ms`), SwiftShader `wallRafAvg = 77.91 ms` (`12.8 wall-fps`).
+    - Note: physical hardware GPU / mid-range phone frame rates could not be measured in software SwiftShader and remain unverified.
 
 ## Phase 1 — Multiplayer Netcode & Lag Harness (2026-12-09)
 - Added `serverTimeMs` to `MatchSnapshot`, `MatchFrame` (`encodeFrame`/`decodeFrame`), and `ArenaSimulation.getSnapshot()` (`Date.now()` stamped by `KartArenaRoom`).

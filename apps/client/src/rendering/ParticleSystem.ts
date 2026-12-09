@@ -16,7 +16,7 @@ interface ParticleSlot {
 }
 
 export class ParticleSystem {
-  private readonly maxCount = 360;
+  private readonly maxCount = 720;
   private readonly mesh: THREE.InstancedMesh;
   private readonly pool: ParticleSlot[] = [];
   private readonly dummy = new THREE.Object3D();

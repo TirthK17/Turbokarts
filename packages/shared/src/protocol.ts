@@ -186,6 +186,7 @@ export interface ExplosionEvent {
   radius: number;
   color: string;
   kind: 'explosion' | 'shock_ring' | 'frost' | 'pickup' | 'elimination' | 'hit';
+  weaponId?: WeaponId | 'hazard';
 }
 
 export interface MatchSnapshot {

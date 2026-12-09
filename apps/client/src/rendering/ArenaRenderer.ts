@@ -4,7 +4,6 @@ import {
   GAME_CONFIG,
   PHYSICS_CONFIG,
   MAPS,
-  WEAPONS,
   type ExplosionEvent,
   type GameSettings,
   type KartLoadout,
@@ -12,19 +11,30 @@ import {
   type MapId,
   type MatchSnapshot,
 } from '@tka/shared';
-import { determineWinners, sortLeaderboard } from '@tka/simulation';
+import { determineWinners, sampleGroundHeight, sortLeaderboard } from '@tka/simulation';
 import type { CameraMode } from '../stores/gameStore.js';
 import { buildKartVisualRig, disposeKartVisualRig, updateKartVisualRig, type KartVisualRig } from './KartMeshFactory.js';
 import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './MapMeshBuilder.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
+import { WeaponVisualPool } from './WeaponVisuals.js';
 
 interface ShockRingVisual {
-  mesh: THREE.Mesh;
+  group: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  arcMesh: THREE.Mesh;
+  arcMat: THREE.MeshBasicMaterial;
   age: number;
   life: number;
   maxRadius: number;
+}
+
+interface GroundScorch {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  life: number;
 }
 
 export class ArenaRenderer {
@@ -42,8 +52,12 @@ export class ArenaRenderer {
   private boxCubes: THREE.InstancedMesh;
   private boxRings: THREE.InstancedMesh;
   private boxTransform = new THREE.Object3D();
-  private projectileMeshes = new Map<string, THREE.Mesh>();
+  private readonly weaponVisuals: WeaponVisualPool;
+  private readonly sharedRingGeo = new THREE.RingGeometry(0.8, 1.25, 32);
+  private readonly sharedArcGeo = new THREE.TorusGeometry(1.05, 0.045, 5, 14);
+  private readonly sharedScorchGeo = new THREE.CircleGeometry(1.0, 20);
   private shockRings: ShockRingVisual[] = [];
+  private scorches: GroundScorch[] = [];
   private mysteryBoxTex: THREE.CanvasTexture;
 
   private showroom = buildShowroom();
@@ -102,6 +116,7 @@ export class ArenaRenderer {
     this.scene.add(this.groundEffects.group);
 
     this.particles = new ParticleSystem(this.scene);
+    this.weaponVisuals = new WeaponVisualPool(this.scene);
     this.mysteryBoxTex = createMysteryBoxTexture();
     const capacity = Math.max(...Object.values(MAPS).map(map => map.mysteryBoxes.length));
     this.boxCubes = new THREE.InstancedMesh(new THREE.BoxGeometry(1.55, 1.55, 1.55),
@@ -162,34 +177,102 @@ export class ArenaRenderer {
 
   }
 
+  private spawnExpandingRing(x: number, y: number, z: number, color: string, maxRadius: number, life = 0.42, withArcs = false): void {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(this.sharedRingGeo, ringMat);
+    ringMesh.rotation.x = -Math.PI / 2;
+    group.add(ringMesh);
+
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      wireframe: true,
+      transparent: true,
+      opacity: withArcs ? 0.85 : 0,
+      depthWrite: false,
+    });
+    const arcMesh = new THREE.Mesh(this.sharedArcGeo, arcMat);
+    arcMesh.rotation.x = -Math.PI / 2;
+    arcMesh.visible = withArcs;
+    group.add(arcMesh);
+
+    this.scene.add(group);
+    this.shockRings.push({ group, ringMat, arcMesh, arcMat, age: 0, life, maxRadius });
+  }
+
+  private spawnScorch(x: number, y: number, z: number, radius: number, map: MapDefinition): void {
+    const groundY = sampleGroundHeight(map, x, y + 1.5, z).height;
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#0f172a',
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.sharedScorchGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, groundY + 0.04, z);
+    mesh.scale.setScalar(Math.max(1.2, radius * 0.55));
+    this.scene.add(mesh);
+    this.scorches.push({ mesh, mat, age: 0, life: 2.6 });
+    if (this.scorches.length > 24) {
+      const oldest = this.scorches.shift()!;
+      this.scene.remove(oldest.mesh);
+      oldest.mat.dispose();
+    }
+  }
+
   triggerEvents(events: ExplosionEvent[], map: MapDefinition): void {
-    void map;
+    const pScale = this.settings.particles === 'low' ? 0.35 : this.settings.particles === 'medium' ? 0.7 : 1.0;
     for (const ev of events) {
       if (ev.kind === 'elimination' || ev.kind === 'explosion') {
-        const count = this.settings.particles === 'low' ? 10 : this.settings.particles === 'medium' ? 20 : 32;
-        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, count, 14, 0.85);
-        this.shakeIntensity = Math.min(1.0, this.shakeIntensity + (ev.kind === 'elimination' ? 0.65 : 0.38));
+        if (ev.weaponId === 'bubble_bomb') {
+          if (this.settings.particles !== 'low') {
+            this.particles.emitBurst(ev.x, ev.y, ev.z, '#fbcfe8', Math.round(18 * pScale), 11, 0.55);
+            this.particles.emitBurst(ev.x, ev.y, ev.z, '#67e8f9', Math.round(10 * pScale), 9, 0.42);
+          }
+          this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, '#ec4899', Math.max(3, ev.radius), 0.36, false);
+          this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.34);
+        } else if (ev.weaponId === 'meteor_orb') {
+          this.particles.emitBurst(ev.x, ev.y, ev.z, '#f43f5e', Math.max(8, Math.round(38 * pScale)), 18, 1.05);
+          if (this.settings.particles !== 'low') {
+            this.particles.emitBurst(ev.x, ev.y + 0.4, ev.z, '#fb923c', Math.round(18 * pScale), 12, 0.75);
+            this.spawnScorch(ev.x, ev.y, ev.z, ev.radius, map);
+          }
+          this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, '#f43f5e', Math.max(5, ev.radius), 0.52, false);
+          this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.85);
+        } else if (ev.weaponId === 'turbo_rocket' || ev.weaponId === 'pop_mine') {
+          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(6, Math.round(28 * pScale)), 15, 0.88);
+          if (this.settings.particles !== 'low') {
+            this.spawnScorch(ev.x, ev.y, ev.z, ev.radius, map);
+          }
+          this.spawnExpandingRing(ev.x, ev.y - 0.3, ev.z, ev.color, Math.max(3.2, ev.radius), 0.4, false);
+          this.shakeIntensity = Math.min(1.0, this.shakeIntensity + (ev.weaponId === 'turbo_rocket' ? 0.52 : 0.42));
+        } else {
+          const count = Math.max(6, Math.round(24 * pScale));
+          this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, count, 14, 0.85);
+          this.shakeIntensity = Math.min(1.0, this.shakeIntensity + (ev.kind === 'elimination' ? 0.65 : 0.38));
+        }
       } else if (ev.kind === 'frost') {
-        this.particles.emitBurst(ev.x, ev.y, ev.z, '#38bdf8', 16, 9, 0.55);
+        this.particles.emitBurst(ev.x, ev.y, ev.z, '#e0f2fe', Math.max(5, Math.round(18 * pScale)), 10, 0.52);
+        this.spawnExpandingRing(ev.x, ev.y - 0.25, ev.z, '#38bdf8', 3.4, 0.34, false);
       } else if (ev.kind === 'pickup') {
-        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, 12, 8, 0.45);
+        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(4, Math.round(12 * pScale)), 8, 0.45);
       } else if (ev.kind === 'hit') {
-        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, 8, 7, 0.4);
+        const sparkCount = ev.weaponId === 'pulse_blaster' || ev.weaponId === 'scatter_burst' ? 4 : 8;
+        this.particles.emitBurst(ev.x, ev.y, ev.z, ev.color, Math.max(2, Math.round(sparkCount * pScale)), 7, 0.36);
       } else if (ev.kind === 'shock_ring') {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.8, 1.35, 32),
-          new THREE.MeshBasicMaterial({
-            color: ev.color,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.9,
-          })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(ev.x, ev.y, ev.z);
-        this.scene.add(ring);
-        this.shockRings.push({ mesh: ring, age: 0, life: 0.42, maxRadius: ev.radius });
-        this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.35);
+        this.spawnExpandingRing(ev.x, ev.y, ev.z, ev.color, ev.radius, 0.45, true);
+        if (this.settings.particles !== 'low') {
+          this.spawnScorch(ev.x, ev.y, ev.z, ev.radius * 0.7, map);
+        }
+        this.shakeIntensity = Math.min(1.0, this.shakeIntensity + 0.38);
       }
     }
   }
@@ -210,7 +293,7 @@ export class ArenaRenderer {
     // Hide arena karts, mystery boxes & projectiles during menu showcase
     for (const rig of this.kartRigs.values()) rig.root.visible = false;
     this.boxCubes.visible = this.boxRings.visible = false;
-    for (const p of this.projectileMeshes.values()) p.visible = false;
+    this.weaponVisuals.hideAll();
 
     const key = JSON.stringify(loadout) + '|' + playerName;
     if (!this.showcaseKart || this.showcaseKart.loadoutKey !== key) {
@@ -302,7 +385,11 @@ export class ArenaRenderer {
       }
       // Hide local player's overhead nameplate so center screen stays clear; show for all opponents
       rig.nameSprite.visible = ks.id !== localId;
-      updateKartVisualRig(rig, ks, ks.id === localId, timeSec, ks.id === localId && braking, this.settings.reducedMotion);
+      const hadShield = rig.lastShieldHp > 0;
+      updateKartVisualRig(rig, ks, ks.id === localId, timeSec, ks.id === localId && braking, this.settings.reducedMotion, dt);
+      if (hadShield && ks.shieldHp === 0 && ks.alive) {
+        this.particles.emitBurst(ks.x, ks.y + 1.0, ks.z, '#34d399', 10, 9, 0.38);
+      }
 
       // Drift smoke & boost trails
       if (ks.alive && this.settings.particles !== 'low') {
@@ -347,49 +434,8 @@ export class ArenaRenderer {
       }
     }
 
-    // 3. Sync Projectiles & Mines
-    const seenProj = new Set<string>();
-    for (const p of snapshot.projectiles) {
-      seenProj.add(p.id);
-      let mesh = this.projectileMeshes.get(p.id);
-      if (!mesh) {
-        const def = WEAPONS[p.weaponId];
-        const geo =
-          p.weaponId === 'turbo_rocket'
-            ? new THREE.CylinderGeometry(0.24, 0.32, 1.3, 10)
-            : p.weaponId === 'pop_mine'
-            ? new THREE.CylinderGeometry(0.85, 0.95, 0.35, 12)
-            : new THREE.SphereGeometry(p.radius * 0.75, 12, 10);
-        const mat = new THREE.MeshStandardMaterial({
-          color: def.color,
-          emissive: def.color,
-          emissiveIntensity: 0.7,
-          roughness: 0.25,
-        });
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.castShadow = true;
-        this.scene.add(mesh);
-        this.projectileMeshes.set(p.id, mesh);
-      }
-      mesh.visible = true;
-      mesh.position.set(p.x, p.y, p.z);
-      if (p.weaponId === 'turbo_rocket') {
-        mesh.rotation.set(Math.PI / 2, Math.atan2(p.vx, p.vz), 0);
-      } else if (p.weaponId === 'pop_mine') {
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = p.armed ? 0.5 + 0.5 * Math.sin(timeSec * 14) : 0.15;
-      } else {
-        mesh.rotation.y += dt * 6;
-      }
-    }
-    for (const [pid, mesh] of this.projectileMeshes.entries()) {
-      if (!seenProj.has(pid)) {
-        this.scene.remove(mesh);
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
-        this.projectileMeshes.delete(pid);
-      }
-    }
+    // 3. Sync Pooled Weapon Visuals, Trails & Muzzle Flashes
+    this.weaponVisuals.sync(snapshot, dt, timeSec, this.settings, this.particles);
 
     // 4. Third-Person Chase Camera
     const targetKart = localKartSnap ?? snapshot.karts[0] ?? null;
@@ -467,7 +513,9 @@ export class ArenaRenderer {
       this.shakeIntensity = 0;
     }
 
-    const targetFov = this.settings.fov + (k.boosting || k.turboRushTimer > 0 ? 9 : Math.min(5, k.speed * 0.15));
+    const targetFov =
+      this.settings.fov +
+      (k.turboRushTimer > 0 ? 12 : k.boosting ? 8 : Math.min(5, k.speed * 0.15));
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6 * dt));
       this.camera.updateProjectionMatrix();
@@ -492,15 +540,30 @@ export class ArenaRenderer {
       const sr = this.shockRings[i]!;
       sr.age += dt;
       if (sr.age >= sr.life) {
-        this.scene.remove(sr.mesh);
-        sr.mesh.geometry.dispose();
-        (sr.mesh.material as THREE.Material).dispose();
+        this.scene.remove(sr.group);
+        sr.ringMat.dispose();
+        sr.arcMat.dispose();
         this.shockRings.splice(i, 1);
         continue;
       }
       const u = sr.age / sr.life;
-      sr.mesh.scale.setScalar(1 + u * sr.maxRadius);
-      (sr.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - u;
+      sr.group.scale.setScalar(0.8 + u * sr.maxRadius);
+      sr.ringMat.opacity = 1 - u;
+      if (sr.arcMesh.visible) {
+        sr.arcMesh.rotation.z += dt * 14;
+        sr.arcMat.opacity = (1 - u) * (0.55 + 0.45 * Math.sin(timeSec * 45));
+      }
+    }
+    for (let i = this.scorches.length - 1; i >= 0; i--) {
+      const sc = this.scorches[i]!;
+      sc.age += dt;
+      if (sc.age >= sc.life) {
+        this.scene.remove(sc.mesh);
+        sc.mat.dispose();
+        this.scorches.splice(i, 1);
+        continue;
+      }
+      sc.mat.opacity = 0.48 * (1 - sc.age / sc.life);
     }
   }
 
@@ -521,20 +584,21 @@ export class ArenaRenderer {
     if (this.builtMap) this.builtMap.dispose();
     if (this.showcaseKart) disposeKartVisualRig(this.showcaseKart);
     for (const r of this.kartRigs.values()) disposeKartVisualRig(r);
-    for (const p of this.projectileMeshes.values()) {
-      p.geometry.dispose();
-      (p.material as THREE.Material).dispose();
-    }
+    this.weaponVisuals.dispose();
+    this.sharedRingGeo.dispose();
+    this.sharedArcGeo.dispose();
+    this.sharedScorchGeo.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     for (const mesh of [this.boxCubes, this.boxRings]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
       mesh.dispose();
     }
-    for (const { mesh } of this.shockRings) {
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
+    for (const sr of this.shockRings) {
+      sr.ringMat.dispose();
+      sr.arcMat.dispose();
     }
+    for (const sc of this.scorches) sc.mat.dispose();
     this.showroom.traverse(node => {
       if (node instanceof THREE.InstancedMesh) node.dispose();
       if (node instanceof THREE.Mesh) { node.geometry.dispose(); node.material.dispose(); }

@@ -17,6 +17,9 @@ export interface KartVisualRig {
   nameCanvas: HTMLCanvasElement;
   nameTex: THREE.CanvasTexture;
   lastHpText: string;
+  lastShieldHp: number;
+  shieldPulseTimer: number;
+  spinAngle: number;
   bodyMaterials: THREE.MeshStandardMaterial[];
   loadoutKey: string;
 }
@@ -363,39 +366,85 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     if (isFront) frontWheelPivots.push(pivot);
   }
 
-  // Protective Bubble Dome
+  // Protective Bubble Dome (translucent emerald sphere with subtle equator ring)
   const shieldDome = new THREE.Mesh(
     new THREE.SphereGeometry(2.05, 18, 14),
     new THREE.MeshBasicMaterial({
       color: '#34d399',
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.16,
       depthWrite: false,
       side: THREE.FrontSide,
     })
   );
+  const shieldRing = new THREE.Mesh(
+    new THREE.TorusGeometry(2.02, 0.045, 6, 24),
+    new THREE.MeshBasicMaterial({ color: '#a7f3d0', transparent: true, opacity: 0.45, depthWrite: false })
+  );
+  shieldRing.rotation.x = Math.PI / 2;
+  shieldDome.add(shieldRing);
   shieldDome.position.set(0, 1.0, 0);
   shieldDome.visible = false;
   root.add(shieldDome);
 
-  // Spinning Energy Shield (3 orbiting blades)
+  // Spinning Energy Shield (3 orbiting razor energy saw-blades)
   const spinShieldGroup = new THREE.Group();
   spinShieldGroup.position.set(0, 0.85, 0);
-  const bladeMat = new THREE.MeshBasicMaterial({ color: '#a3e635', side: THREE.DoubleSide });
+  const bladeDiscMat = new THREE.MeshStandardMaterial({
+    color: '#a3e635',
+    emissive: '#65a30d',
+    emissiveIntensity: 0.85,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+  const bladeCoreMat = new THREE.MeshBasicMaterial({ color: '#f7fee7' });
+  const discGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12);
+  const finGeo = new THREE.ConeGeometry(0.16, 0.42, 4);
+  const hubGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8);
   for (let i = 0; i < 3; i++) {
     const a = (i * Math.PI * 2) / 3;
-    const blade = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), bladeMat);
-    blade.position.set(Math.cos(a) * 2.3, 0, Math.sin(a) * 2.3);
-    spinShieldGroup.add(blade);
+    const saw = new THREE.Group();
+    saw.position.set(Math.cos(a) * 2.35, 0, Math.sin(a) * 2.35);
+    saw.add(new THREE.Mesh(discGeo, bladeDiscMat));
+    saw.add(new THREE.Mesh(hubGeo, bladeCoreMat));
+    for (let t = 0; t < 4; t++) {
+      const ta = (t * Math.PI) / 2;
+      const tooth = new THREE.Mesh(finGeo, bladeDiscMat);
+      tooth.position.set(Math.cos(ta) * 0.52, 0, Math.sin(ta) * 0.52);
+      tooth.rotation.z = -Math.PI / 2;
+      tooth.rotation.y = -ta;
+      saw.add(tooth);
+    }
+    spinShieldGroup.add(saw);
   }
   spinShieldGroup.visible = false;
   root.add(spinShieldGroup);
 
-  // Frost Aura
+  // Faceted Cryo Ice Shell (Frost Pulse impact effect)
   const frostAura = new THREE.Mesh(
-    new THREE.SphereGeometry(1.75, 14, 10),
-    new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.22 })
+    new THREE.IcosahedronGeometry(1.78, 0),
+    new THREE.MeshStandardMaterial({
+      color: '#7dd3fc',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.34,
+      flatShading: true,
+      roughness: 0.15,
+      metalness: 0.1,
+      depthWrite: false,
+    })
   );
+  const iceSpikeGeo = new THREE.ConeGeometry(0.28, 0.85, 4);
+  const iceSpikeMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.72, depthWrite: false });
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const sp = new THREE.Mesh(iceSpikeGeo, iceSpikeMat);
+    sp.position.set(Math.cos(a) * 1.45, 0.25 + (i % 2) * 0.35, Math.sin(a) * 1.45);
+    sp.rotation.z = Math.cos(a) * -0.7;
+    sp.rotation.x = Math.sin(a) * 0.7;
+    frostAura.add(sp);
+  }
   frostAura.position.set(0, 0.9, 0);
   frostAura.visible = false;
   root.add(frostAura);
@@ -455,6 +504,9 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     nameCanvas,
     nameTex,
     lastHpText: '',
+    lastShieldHp: 0,
+    shieldPulseTimer: 0,
+    spinAngle: 0,
     bodyMaterials,
     loadoutKey: JSON.stringify(loadout),
   };
@@ -466,7 +518,8 @@ export function updateKartVisualRig(
   isLocal: boolean,
   timeSec: number,
   braking: boolean,
-  reducedMotion = false
+  reducedMotion = false,
+  dt = 1 / 60
 ): void {
   rig.root.visible = snap.alive;
   if (!snap.alive) return;
@@ -496,19 +549,37 @@ export function updateKartVisualRig(
     m.emissiveIntensity = braking ? 2.0 : 0.45;
   }
 
+  if (snap.shieldHp < rig.lastShieldHp && snap.shieldHp > 0) {
+    rig.shieldPulseTimer = 0.24;
+  }
+  rig.lastShieldHp = snap.shieldHp;
+  rig.shieldPulseTimer = Math.max(0, rig.shieldPulseTimer - dt);
+
   rig.shieldDome.visible = snap.shieldHp > 0 || snap.spawnProtection > 0;
   if (rig.shieldDome.visible) {
     rig.shieldDome.rotation.y = timeSec * 2.2;
+    const pulse = rig.shieldPulseTimer > 0 && !reducedMotion ? 1 + (rig.shieldPulseTimer / 0.24) * 0.14 : 1;
+    rig.shieldDome.scale.setScalar(pulse);
     const mat = rig.shieldDome.material as THREE.MeshBasicMaterial;
     mat.color.set(snap.spawnProtection > 0 ? '#facc15' : '#34d399');
+    mat.opacity = rig.shieldPulseTimer > 0 ? 0.36 : 0.16;
   }
 
   rig.spinShieldGroup.visible = snap.spinShieldTimer > 0;
   if (rig.spinShieldGroup.visible) {
-    rig.spinShieldGroup.rotation.y = timeSec * 8.0;
+    // Orbit speeds up faster as spinShieldTimer counts down toward 0
+    const urgency = 1 + Math.max(0, (6 - Math.min(6, snap.spinShieldTimer)) / 6) * 1.4;
+    rig.spinAngle += dt * 7.5 * urgency;
+    rig.spinShieldGroup.rotation.y = rig.spinAngle;
+    for (let i = 0; i < rig.spinShieldGroup.children.length; i++) {
+      rig.spinShieldGroup.children[i]!.rotation.y = -rig.spinAngle * 2.4;
+    }
   }
 
   rig.frostAura.visible = snap.frostTimer > 0;
+  if (rig.frostAura.visible && !reducedMotion) {
+    rig.frostAura.rotation.y = timeSec * 0.9;
+  }
 
   const isGhost = snap.ghostTimer > 0;
   for (const mat of rig.bodyMaterials) {

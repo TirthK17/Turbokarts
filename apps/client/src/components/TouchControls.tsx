@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isTouchCapableDevice, type InputManager } from '../engine/InputManager.js';
 import { useGameStore } from '../stores/gameStore.js';
+import { WeaponIcon } from './WeaponIcon.js';
 
 interface Props {
   inputManager: InputManager;
@@ -9,7 +10,8 @@ interface Props {
 export function TouchControls({ inputManager }: Props) {
   const controlScheme = useGameStore((s) => s.settings.controlScheme);
   const touchLayout = useGameStore((s) => s.settings.touchLayout);
-  const hasWeapon = useGameStore((s) => Boolean(s.hud.localKart?.weaponId));
+  const localWeaponId = useGameStore((s) => s.hud.localKart?.weaponId ?? null);
+  const hasWeapon = Boolean(localWeaponId);
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [knobPos, setKnobPos] = useState({ x: 0, y: 0 });
@@ -132,6 +134,7 @@ export function TouchControls({ inputManager }: Props) {
         <div className="flex flex-col gap-2.5">
           <button
             type="button"
+            aria-label="FIRE"
             onPointerDown={(e) => {
               e.stopPropagation();
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -139,13 +142,20 @@ export function TouchControls({ inputManager }: Props) {
             }}
             onPointerUp={() => inputManager.setTouchState({ fire: false })}
             onPointerCancel={() => inputManager.setTouchState({ fire: false })}
-            className={`game-canvas-touch flex h-16 w-20 items-center justify-center rounded-2xl border-2 text-xs font-black tracking-wider backdrop-blur-md transition active:scale-95 ${
+            className={`game-canvas-touch flex h-16 w-20 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 text-[10px] font-black tracking-wider backdrop-blur-md transition active:scale-95 ${
               hasWeapon
                 ? 'border-yellow-300 bg-orange-500/70 text-white shadow-lg shadow-orange-500/40'
                 : 'border-slate-500/40 bg-slate-900/60 text-slate-400'
             }`}
           >
-            FIRE
+            {localWeaponId ? (
+              <>
+                <WeaponIcon weaponId={localWeaponId} size={24} />
+                <span className="leading-none">FIRE</span>
+              </>
+            ) : (
+              <span>FIRE</span>
+            )}
           </button>
           <button
             type="button"

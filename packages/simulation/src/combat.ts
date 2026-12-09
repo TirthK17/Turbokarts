@@ -171,6 +171,7 @@ export function applyDamage(
     radius: 1.5,
     color: weaponId === 'hazard' ? '#fbbf24' : WEAPONS[weaponId].color,
     kind: slowDurationSec > 0 ? 'frost' : 'hit',
+    weaponId,
   });
 
   if (victim.hp <= 0) {
@@ -264,6 +265,7 @@ function processElimination(
     radius: 4.5,
     color: '#ff6b35',
     kind: 'elimination',
+    weaponId,
   });
 }
 
@@ -290,6 +292,7 @@ export function fireWeapon(ctx: CombatContext, kart: KartEntity): boolean {
       radius: 2.0,
       color: def.color,
       kind: 'pickup',
+      weaponId: def.id,
     });
   } else if (def.id === 'protective_bubble') {
     kart.shieldHp = Math.max(kart.shieldHp, def.shieldHp ?? 60);
@@ -308,6 +311,7 @@ export function fireWeapon(ctx: CombatContext, kart: KartEntity): boolean {
       radius: def.splashRadius,
       color: def.color,
       kind: 'shock_ring',
+      weaponId: def.id,
     });
     for (const target of ctx.karts.values()) {
       if (target.id === kart.id || !target.alive) continue;
@@ -402,6 +406,7 @@ function explodeProjectile(ctx: CombatContext, p: ProjectileEntity, directHitKar
     radius,
     color: def.color,
     kind: p.slowDurationSec > 0 ? 'frost' : 'explosion',
+    weaponId: p.weaponId,
   });
 
   if (p.splashRadius <= 0) {
@@ -600,6 +605,7 @@ export function stepCombat(ctx: CombatContext, dt: number): void {
           radius: 1.0,
           color: WEAPONS[p.weaponId].color,
           kind: 'hit',
+          weaponId: p.weaponId,
         });
       }
       continue;
