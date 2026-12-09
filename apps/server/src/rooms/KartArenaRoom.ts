@@ -30,13 +30,14 @@ const ReadyPayloadSchema = z.object({ ready: z.boolean() });
 const PingPayloadSchema = z.object({ clientTime: z.number() });
 
 export class KartArenaRoom extends Room {
-  protected timing: { matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number } = {};
+  protected timing: { matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number; stateSyncHz?: number } = {};
   private sim!: ArenaSimulation;
   private spectators = new Set<string>();
   private compactClients = new Set<string>();
   private rateLimiter = new ClientRateLimiter();
   private lastAckByClient = new Map<string, number>();
   private patchTickCounter = 0;
+  private patchTickStride = Math.max(1, Math.round(GAME_CONFIG.simHz / GAME_CONFIG.stateSyncHz));
   private avgTickMs = 0;
 
   onCreate(options: Record<string, unknown>): void {
@@ -95,7 +96,12 @@ export class KartArenaRoom extends Room {
 
     this.registerMessageHandlers();
 
-    // Authoritative 60 Hz simulation tick; broadcast state snapshots at 20 Hz
+    const envSyncHz = Number(process.env.STATE_SYNC_HZ);
+    const configuredSyncHz = this.timing.stateSyncHz
+      ?? (Number.isFinite(envSyncHz) && envSyncHz > 0 ? envSyncHz : GAME_CONFIG.stateSyncHz);
+    this.patchTickStride = Math.max(1, Math.min(GAME_CONFIG.simHz, Math.round(GAME_CONFIG.simHz / configuredSyncHz)));
+
+    // Authoritative 60 Hz simulation tick; broadcast state snapshots at configured sync rate (default 20 Hz, configurable e.g. 30 Hz)
     this.setFixedTimestep((ctx) => {
       const t0 = performance.now();
       const prevPhase = this.sim.phase;
@@ -115,9 +121,9 @@ export class KartArenaRoom extends Room {
 
       this.patchTickCounter += 1;
       const phaseChanged = prevPhase !== this.sim.phase;
-      if (phaseChanged || (this.patchTickCounter >= 3 && this.sim.phase !== 'waiting')) {
+      if (phaseChanged || (this.patchTickCounter >= this.patchTickStride && this.sim.phase !== 'waiting')) {
         this.patchTickCounter = 0;
-        const snapshot = this.sim.getSnapshot(this.spectators.size);
+        const snapshot = this.sim.getSnapshot(this.spectators.size, Date.now());
         if (phaseChanged || !this.compactClients.size) {
           this.broadcast('state_snapshot', snapshot);
         } else {
@@ -147,19 +153,27 @@ export class KartArenaRoom extends Room {
       if (!parsed.success) return;
 
       const lastSeq = this.lastAckByClient.get(client.sessionId) ?? -1;
-      if (parsed.data.seq <= lastSeq) return;
-      this.lastAckByClient.set(client.sessionId, parsed.data.seq);
+      const rawItems = [...(parsed.data.history ?? []), parsed.data];
+      const bySeq = new Map<number, (typeof rawItems)[number]>();
+      for (const item of rawItems) {
+        if (item.seq > lastSeq) bySeq.set(item.seq, item);
+      }
+      if (bySeq.size === 0) return;
 
-      this.sim.setInput(
+      const ordered = Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+      this.lastAckByClient.set(client.sessionId, ordered[ordered.length - 1]!.seq);
+      this.sim.enqueueInputs(
         client.sessionId,
-        {
-          throttle: parsed.data.throttle,
-          steer: parsed.data.steer,
-          drift: parsed.data.drift,
-          fire: parsed.data.fire,
-          recover: parsed.data.recover,
-        },
-        parsed.data.seq
+        ordered.map((it) => ({
+          seq: it.seq,
+          input: {
+            throttle: it.throttle,
+            steer: it.steer,
+            drift: it.drift,
+            fire: it.fire,
+            recover: it.recover,
+          },
+        }))
       );
     });
 
@@ -170,7 +184,7 @@ export class KartArenaRoom extends Room {
       const kart = this.sim.ctx.karts.get(client.sessionId);
       if (kart && kart.ready !== parsed.data.ready) {
         kart.ready = parsed.data.ready;
-        this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
+        this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size, Date.now()));
       }
     });
 
@@ -200,7 +214,7 @@ export class KartArenaRoom extends Room {
         this.sim.spawnBots(cmd.botCount);
       }
       this.syncDirectory();
-      this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
+      this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size, Date.now()));
     });
 
     this.onMessage('ping', (client, payload) => {
@@ -220,7 +234,7 @@ export class KartArenaRoom extends Room {
         sessionId: client.sessionId,
         reconnectionToken: client.reconnectionToken,
         isSpectator: this.spectators.has(client.sessionId),
-        snapshot: this.sim.getSnapshot(this.spectators.size),
+        snapshot: this.sim.getSnapshot(this.spectators.size, Date.now()),
       });
     });
   }
@@ -260,7 +274,7 @@ export class KartArenaRoom extends Room {
     }
 
     this.syncDirectory();
-    const snapshot = this.sim.getSnapshot(this.spectators.size);
+    const snapshot = this.sim.getSnapshot(this.spectators.size, Date.now());
     this.broadcast('state_snapshot', snapshot);
   }
 
@@ -269,7 +283,7 @@ export class KartArenaRoom extends Room {
     if (kart) {
       kart.connected = false;
       this.sim.setInput(client.sessionId, { throttle: 0, steer: 0, fire: false, drift: false, recover: false });
-      this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
+      this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size, Date.now()));
     }
     try {
       this.allowReconnection(client, GAME_CONFIG.reconnectWindowSec);
@@ -281,7 +295,7 @@ export class KartArenaRoom extends Room {
   onReconnect(client: Client): void {
     const kart = this.sim.ctx.karts.get(client.sessionId);
     if (kart) kart.connected = true;
-    const snapshot = this.sim.getSnapshot(this.spectators.size);
+    const snapshot = this.sim.getSnapshot(this.spectators.size, Date.now());
     client.send('welcome', {
       sessionId: client.sessionId,
       reconnectionToken: client.reconnectionToken,
@@ -298,7 +312,7 @@ export class KartArenaRoom extends Room {
     this.lastAckByClient.delete(client.sessionId);
     this.sim.removePlayer(client.sessionId);
     this.syncDirectory();
-    this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size));
+    this.broadcast('state_snapshot', this.sim.getSnapshot(this.spectators.size, Date.now()));
   }
 
   onDispose(): void {

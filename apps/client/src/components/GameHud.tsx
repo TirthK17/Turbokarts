@@ -28,6 +28,7 @@ export function GameHud({
 }: Props) {
   const hud = useGameStore((s) => s.hud);
   const showFps = useGameStore((s) => s.settings.showFps);
+  const showNetDebug = useGameStore((s) => s.settings.networkDebugOverlay);
   const controlScheme = useGameStore((s) => s.settings.controlScheme);
   const sessionMode = useGameStore((s) => s.sessionMode);
   const scoreboardOpen = useGameStore((s) => s.scoreboardOpen);
@@ -170,6 +171,16 @@ export function GameHud({
             {showFps ? `${hud.fps} FPS` : ''}
             {sessionMode === 'online' ? ` · ${hud.pingMs} ms` : ' · OFFLINE'}
           </div>
+          {showNetDebug && (
+            <div
+              data-testid="network-debug-overlay"
+              className="pointer-events-none mt-1 rounded-lg border border-cyan-400/30 bg-slate-950/85 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-cyan-200 backdrop-blur shadow-lg"
+            >
+              <div>PING {hud.netDebug.pingMs}ms · JIT {hud.netDebug.jitterMs}ms</div>
+              <div>INTV {hud.netDebug.snapshotIntervalMs}ms · BUF {hud.netDebug.interpBufferMs}ms</div>
+              <div>EXTRAP {hud.netDebug.extrapolationCount} · CORR {hud.netDebug.correctionCount} ({hud.netDebug.lastCorrectionM.toFixed(2)}m / max {hud.netDebug.maxCorrectionM.toFixed(2)}m)</div>
+            </div>
+          )}
           {/* Live Kill Feed */}
           <div className="hidden sm:flex flex-col items-end gap-1 mt-1">
             {hud.killFeed.slice(0, 4).map((kf) => (

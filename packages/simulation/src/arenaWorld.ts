@@ -58,6 +58,23 @@ export function determineWinners(sorted: KartStateSnapshot[]): KartStateSnapshot
   );
 }
 
+interface StoredPlayerInput {
+  input: SimInput;
+  receivedAtSimSec: number;
+  latchedFire: boolean;
+  latchedRecover: boolean;
+  queue: Array<{ seq: number; input: SimInput }>;
+  lastQueuedSeq: number;
+}
+
+const NEUTRAL_INPUT: SimInput = {
+  throttle: 0,
+  steer: 0,
+  drift: false,
+  fire: false,
+  recover: false,
+};
+
 export class ArenaSimulation {
   readonly roomId: string;
   readonly roomCode: string;
@@ -76,7 +93,7 @@ export class ArenaSimulation {
   botDifficulty: BotDifficulty;
   readonly ctx: CombatContext;
   private botBrains = new Map<string, BotBrainState>();
-  private latestInputs = new Map<string, SimInput>();
+  private latestInputs = new Map<string, StoredPlayerInput>();
   private finishOrder: KartStateSnapshot[] | null = null;
 
   constructor(cfg: ArenaConfig) {
@@ -185,10 +202,60 @@ export class ArenaSimulation {
     }
   }
 
-  setInput(playerId: string, input: SimInput, seq?: number): void {
-    this.latestInputs.set(playerId, input);
+  setInput(
+    playerId: string,
+    input: SimInput,
+    seq?: number,
+    options?: { latchFire?: boolean; latchRecover?: boolean }
+  ): void {
+    const prev = this.latestInputs.get(playerId);
+    this.latestInputs.set(playerId, {
+      input: { ...input },
+      receivedAtSimSec: this.ctx.simTimeSec,
+      latchedFire: Boolean(prev?.latchedFire) || input.fire || Boolean(options?.latchFire),
+      latchedRecover: Boolean(prev?.latchedRecover) || input.recover || Boolean(options?.latchRecover),
+      queue: [],
+      lastQueuedSeq: seq ?? prev?.lastQueuedSeq ?? -1,
+    });
     const k = this.ctx.karts.get(playerId);
     if (k && seq !== undefined) k.lastAckSeq = seq;
+  }
+
+  enqueueInputs(playerId: string, items: Array<{ seq: number; input: SimInput }>): void {
+    if (items.length === 0) return;
+    let entry = this.latestInputs.get(playerId);
+    if (!entry) {
+      entry = {
+        input: { ...items[0]!.input },
+        receivedAtSimSec: this.ctx.simTimeSec,
+        latchedFire: false,
+        latchedRecover: false,
+        queue: [],
+        lastQueuedSeq: -1,
+      };
+      this.latestInputs.set(playerId, entry);
+    }
+
+    entry.receivedAtSimSec = this.ctx.simTimeSec;
+
+    if (this.phase !== 'active') {
+      const last = items[items.length - 1]!;
+      entry.input = { ...last.input };
+      entry.lastQueuedSeq = Math.max(entry.lastQueuedSeq, last.seq);
+      const k = this.ctx.karts.get(playerId);
+      if (k) k.lastAckSeq = Math.max(k.lastAckSeq, last.seq);
+      return;
+    }
+
+    for (const item of items) {
+      if (item.seq <= entry.lastQueuedSeq) continue;
+      entry.lastQueuedSeq = item.seq;
+      entry.queue.push({ seq: item.seq, input: { ...item.input } });
+    }
+    while (entry.queue.length > 5) {
+      const dropped = entry.queue.shift()!;
+      entry.input = dropped.input;
+    }
   }
 
   startCountdown(): void {
@@ -352,13 +419,34 @@ export class ArenaSimulation {
           this.ctx.rng
         );
       } else {
-        input = this.latestInputs.get(k.id) ?? {
-          throttle: 0,
-          steer: 0,
-          drift: false,
-          fire: false,
-          recover: false,
-        };
+        const entry = this.latestInputs.get(k.id);
+        if (!entry || this.ctx.simTimeSec - entry.receivedAtSimSec > GAME_CONFIG.staleInputTimeoutSec) {
+          if (entry) {
+            entry.latchedFire = false;
+            entry.latchedRecover = false;
+            entry.queue.length = 0;
+          }
+          input = NEUTRAL_INPUT;
+        } else if (entry.queue.length > 0) {
+          const next = entry.queue.shift()!;
+          entry.input = next.input;
+          k.lastAckSeq = Math.max(k.lastAckSeq, next.seq);
+          input = {
+            ...next.input,
+            fire: next.input.fire || entry.latchedFire,
+            recover: next.input.recover || entry.latchedRecover,
+          };
+          entry.latchedFire = false;
+          entry.latchedRecover = false;
+        } else {
+          input = {
+            ...entry.input,
+            fire: entry.input.fire || entry.latchedFire,
+            recover: entry.input.recover || entry.latchedRecover,
+          };
+          entry.latchedFire = false;
+          entry.latchedRecover = false;
+        }
       }
 
       stepKartPhysics(k, input, this.map, dt, true);
@@ -374,7 +462,7 @@ export class ArenaSimulation {
     return { events: this.ctx.events, pickups };
   }
 
-  getSnapshot(spectatorCount = 0): MatchSnapshot {
+  getSnapshot(spectatorCount = 0, serverTimeMs?: number): MatchSnapshot {
     const karts = this.finishOrder
       ? this.finishOrder.map(kart => ({ ...kart, connected: this.ctx.karts.get(kart.id)?.connected ?? false,
           ready: this.ctx.karts.get(kart.id)?.ready ?? false }))
@@ -389,6 +477,7 @@ export class ArenaSimulation {
       phase: this.phase,
       round: this.round,
       tick: this.tick,
+      serverTimeMs: serverTimeMs ?? Math.round(this.ctx.simTimeSec * 1000),
       timeRemainingSec: Number(this.timeRemainingSec.toFixed(2)),
       phaseTimerSec: Number(this.phaseTimerSec.toFixed(2)),
       maxPlayers: GAME_CONFIG.maxPlayers,

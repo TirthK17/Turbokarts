@@ -43,6 +43,16 @@ export interface HudState {
   bannerColor: string;
   pingMs: number;
   fps: number;
+  netDebug: {
+    pingMs: number;
+    jitterMs: number;
+    snapshotIntervalMs: number;
+    interpBufferMs: number;
+    extrapolationCount: number;
+    correctionCount: number;
+    lastCorrectionM: number;
+    maxCorrectionM: number;
+  };
   hitMarkerTimer: number;
   damageFlashTimer: number;
   damageDirAngle: number;
@@ -192,6 +202,16 @@ const INITIAL_HUD: HudState = {
   bannerColor: '#22d3ee',
   pingMs: 0,
   fps: 60,
+  netDebug: {
+    pingMs: 0,
+    jitterMs: 0,
+    snapshotIntervalMs: 50,
+    interpBufferMs: 125,
+    extrapolationCount: 0,
+    correctionCount: 0,
+    lastCorrectionM: 0,
+    maxCorrectionM: 0,
+  },
   hitMarkerTimer: 0,
   damageFlashTimer: 0,
   damageDirAngle: 0,

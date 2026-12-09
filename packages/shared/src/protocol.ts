@@ -28,7 +28,7 @@ export function normalizeRoomCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 }
 
-export const ClientInputSchema = z.object({
+export const ClientInputItemSchema = z.object({
   seq: z.number().int().min(0).max(10_000_000),
   tick: z.number().int().min(0).max(10_000_000),
   throttle: z.number().min(-1).max(1),
@@ -38,6 +38,11 @@ export const ClientInputSchema = z.object({
   recover: z.boolean(),
 });
 
+export const ClientInputSchema = ClientInputItemSchema.extend({
+  history: z.array(ClientInputItemSchema).max(4).optional(),
+});
+
+export type ClientInputItem = z.infer<typeof ClientInputItemSchema>;
 export type ClientInputPayload = z.infer<typeof ClientInputSchema>;
 
 export const LoadoutSchema = z.object({
@@ -193,6 +198,7 @@ export interface MatchSnapshot {
   phase: MatchPhase;
   round: number;
   tick: number;
+  serverTimeMs: number;
   timeRemainingSec: number;
   phaseTimerSec: number;
   maxPlayers: number;

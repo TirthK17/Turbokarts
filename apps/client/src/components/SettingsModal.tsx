@@ -184,6 +184,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
                     ['showMinimap', 'Show Minimap'],
+                    ['networkDebugOverlay', 'Network Debug'],
                   ] as const
                 ).map(([key, label]) => (
                   <label

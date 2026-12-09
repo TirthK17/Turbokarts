@@ -147,6 +147,7 @@ export function App() {
           timeRemainingSec: s.hud.timeRemainingSec,
           roomCode: s.hud.roomCode,
           localKart: s.hud.localKart,
+          netDebug: s.hud.netDebug,
           mapBounds: MAPS[s.hud.mapId].halfX,
           mapId: s.hud.mapId,
           kartsCount: s.latestSnapshot?.karts.length ?? 0,

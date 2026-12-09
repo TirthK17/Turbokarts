@@ -15,6 +15,7 @@ const fields = [
 
 export interface MatchFrame {
   tick: number;
+  serverTimeMs: number;
   timeRemainingSec: number;
   phaseTimerSec: number;
   rows: Array<Array<KartStateSnapshot[typeof fields[number]]>>;
@@ -25,7 +26,7 @@ export interface MatchFrame {
 
 export function encodeFrame(snapshot: MatchSnapshot): MatchFrame {
   return {
-    tick: snapshot.tick, timeRemainingSec: snapshot.timeRemainingSec, phaseTimerSec: snapshot.phaseTimerSec,
+    tick: snapshot.tick, serverTimeMs: snapshot.serverTimeMs, timeRemainingSec: snapshot.timeRemainingSec, phaseTimerSec: snapshot.phaseTimerSec,
     rows: snapshot.karts.map(kart => fields.map(field => kart[field])),
     boxTimers: snapshot.boxes.map(box => box.active ? -1 : box.respawnTimer),
     projectiles: snapshot.projectiles, killFeed: snapshot.killFeed,
@@ -43,6 +44,6 @@ export function decodeFrame(base: MatchSnapshot, frame: MatchFrame): MatchSnapsh
     const timer = frame.boxTimers[index]!;
     return { ...box, active: timer < 0, respawnTimer: Math.max(0, timer) };
   });
-  return { ...base, tick: frame.tick, timeRemainingSec: frame.timeRemainingSec,
+  return { ...base, tick: frame.tick, serverTimeMs: frame.serverTimeMs ?? base.serverTimeMs, timeRemainingSec: frame.timeRemainingSec,
     phaseTimerSec: frame.phaseTimerSec, projectiles: frame.projectiles, killFeed: frame.killFeed, karts, boxes };
 }

@@ -1,7 +1,20 @@
 # Development Progress — Turbo Karts Arena
 
 ## Current Phase
-**v0.2.0 — Cartoon graphics upgrade and two new arenas, 2026-12-07** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Deployment is deferred at the user's request while game quality is improved. Physical-device validation remains outstanding.
+**v0.2.0 — Phase 1 Complete (Multiplayer Lag & Stutter Fixes), 2026-12-09** inside `Turbo-Karts-Arena-v0.1.0/Turbo-Karts-Arena/`. Physical-device validation remains outstanding.
+
+## Phase 1 — Multiplayer Netcode & Lag Harness (2026-12-09)
+- Added `serverTimeMs` to `MatchSnapshot`, `MatchFrame` (`encodeFrame`/`decodeFrame`), and `ArenaSimulation.getSnapshot()` (`Date.now()` stamped by `KartArenaRoom`).
+- Replaced packet-arrival interpolation with `NetSmoother` (`apps/client/src/networking/NetSmoother.ts`): RTT-smoothed clock offset, inter-arrival jitter estimation, adaptive buffer (`55–260 ms`), monotonic non-backward `renderServerTimeMs`, linear velocity extrapolation capped at `100 ms`, projectile & mystery-box smoothing, immediate local cosmetic projectiles reconciled by server projectile ID without duplicates/rewind pops, and `~100 ms` decaying local prediction error offset (`>2 m` or respawn hard snap).
+- Made server broadcast rate configurable (`timing.stateSyncHz` / `STATE_SYNC_HZ`; default set to `30 Hz` every 2nd tick using compact `encodeFrame`).
+- Added `250 ms` server stale-input expiry (`GAME_CONFIG.staleInputTimeoutSec`) and per-player FIFO input queue (`enqueueInputs`) paired with redundant last-4 input history in `ClientInputSchema` payloads.
+- Added toggleable **Network Debug Overlay** (`networkDebugOverlay: false` by default in Settings) displaying ping, jitter, snapshot interval, interpolation buffer, extrapolation count, and reconciliation correction metrics.
+- **Verification (Phase 1)**:
+  - `npm run typecheck`: passed across `@tka/shared`, `@tka/simulation`, `@tka/client`, and `@tka/server`.
+  - `npm test`: passed (**8/8 legacy tests + 30/30 Vitest tests across 7 files**, adding 4 tests in `tests/unit/phase1_netcode.test.ts`).
+  - `npm run test:lag`: passed with 8 clients through a WebSocket proxy (`80 ms` downlink / `40 ms` uplink latency, `30 ms` / `15 ms` jitter, `2%` loss — `86/4261` packets dropped): `maxRemoteStep=0.513m`, `teleports(>1m)=0`, `corrections<0.5m=99.2% (2380/2400)`, `maxProjStep=0.849m` with `0` jumps across `2116` projectile frame samples.
+  - 20-player compact `encodeFrame` bandwidth (`npm run test:lag`): **86,788 B/s (`84.75 KB/s`) per client @ 20 Hz** (`19.9 Hz` measured) vs **118,415 B/s (`115.64 KB/s`) per client @ 30 Hz** (`29.7 Hz` measured).
+  - `npm run test:e2e`: passed (`npm run build` + Playwright Chromium desktop, mobile portrait/landscape touch, and 2-player online Colyseus flow).
 
 ## Cartoon Graphics and Arena Expansion
 - User selected bright cartoon kart combat and volcano-island/snowy-mountain themes. Reviewed official Smash Karts pages and Tall Team screenshot references; all shipped geometry, textures, previews and map layouts are original and generated locally.

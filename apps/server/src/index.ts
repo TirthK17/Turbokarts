@@ -45,7 +45,7 @@ function allowedOrigin(origin: string, host?: string): boolean {
 }
 
 export async function createGameServer(port = PORT, host = HOST, timing: {
-  matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number;
+  matchDurationSec?: number; countdownSec?: number; resultsDurationSec?: number; stateSyncHz?: number;
 } = {}) {
   class ConfiguredRoom extends KartArenaRoom {
     protected override timing = timing;

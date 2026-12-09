@@ -35,8 +35,12 @@ export const GAME_CONFIG = {
   simHz: 60,
   simDt: 1 / 60,
   inputSendHz: 30,
-  stateSyncHz: 20,
+  stateSyncHz: 30,
   interpolationBufferMs: 100,
+  minInterpolationBufferMs: 55,
+  maxInterpolationBufferMs: 260,
+  maxExtrapolationMs: 100,
+  staleInputTimeoutSec: 0.25,
   reconnectWindowSec: 30,
   assistWindowSec: 8,
   recentDamageWindowSec: 8,
@@ -131,6 +135,7 @@ export interface GameSettings {
   muted: boolean;
   showFps: boolean;
   showMinimap: boolean;
+  networkDebugOverlay: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -163,4 +168,5 @@ export const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   showFps: true,
   showMinimap: true,
+  networkDebugOverlay: false,
 };

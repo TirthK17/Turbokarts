@@ -15,10 +15,11 @@ import {
   type RoomDirectoryEntry,
   type WeaponId,
 } from '@tka/shared';
-import { ArenaSimulation, createKartEntity, determineWinners, sortLeaderboard, stepKartPhysics, type KartEntity, type SimInput } from '@tka/simulation';
+import { ArenaSimulation, determineWinners, sortLeaderboard, type SimInput } from '@tka/simulation';
 import type { SoundEngine } from '../audio/SoundEngine.js';
 import type { ArenaRenderer } from '../rendering/ArenaRenderer.js';
 import { useGameStore } from '../stores/gameStore.js';
+import { NetSmoother } from './NetSmoother.js';
 
 function resolveServerEndpoints(): { httpUrl: string; wsUrl: string } {
   const raw = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
@@ -43,11 +44,6 @@ function resolveServerEndpoints(): { httpUrl: string; wsUrl: string } {
   };
 }
 
-interface BufferedSnapshot {
-  receivedAtMs: number;
-  snapshot: MatchSnapshot;
-}
-
 export class GameSessionController {
   private room: Room | null = null;
   private localSim: ArenaSimulation | null = null;
@@ -60,11 +56,12 @@ export class GameSessionController {
   private simAcc = 0;
   private inputSendAcc = 0;
   private hudSyncAcc = 0;
+  private netHudAcc = 0;
   private pingAcc = 0;
   private seq = 0;
-  private pendingInputs: { seq: number; input: SimInput }[] = [];
-  private predictedKart: KartEntity | null = null;
-  private snapshotBuffer: BufferedSnapshot[] = [];
+  private pendingSubTickFire = false;
+  private pendingSubTickRecover = false;
+  private netSmoother = new NetSmoother();
 
   private lastWeaponId: WeaponId | null = null;
   private lastDamageTaken = 0;
@@ -287,6 +284,7 @@ export class GameSessionController {
     this.bindRoomHandlers(room);
     useGameStore.getState().setSessionMode('online');
     room.send('request_sync');
+    room.send('ping', { clientTime: performance.now() });
   }
 
   private bindRoomHandlers(room: Room): void {
@@ -303,7 +301,7 @@ export class GameSessionController {
     });
 
     room.onMessage('state_frame', (frame: MatchFrame) => {
-      const base = this.snapshotBuffer.at(-1)?.snapshot;
+      const base = this.netSmoother.snapshotBuffer.at(-1)?.snapshot;
       if (room === this.room && base) this.pushSnapshot(decodeFrame(base, frame));
     });
 
@@ -339,8 +337,14 @@ export class GameSessionController {
       useGameStore.getState().updateHud({ bannerText: msg.message, bannerColor: '#f87171' });
     });
 
-    room.onMessage('pong', (msg: { clientTime: number }) => {
-      this.pingMs = Math.max(1, Math.round(performance.now() - msg.clientTime));
+    room.onMessage('pong', (msg: { clientTime: number; serverTime?: number }) => {
+      const nowMs = performance.now();
+      if (typeof msg.serverTime === 'number') {
+        this.netSmoother.onPong(msg.clientTime, msg.serverTime, nowMs);
+        this.pingMs = this.netSmoother.getDebugMetrics().pingMs;
+      } else {
+        this.pingMs = Math.max(1, Math.round(nowMs - msg.clientTime));
+      }
     });
 
     room.onDrop(() => {
@@ -361,32 +365,7 @@ export class GameSessionController {
   }
 
   private pushSnapshot(snap: MatchSnapshot): void {
-    this.snapshotBuffer.push({ receivedAtMs: performance.now(), snapshot: snap });
-    if (this.snapshotBuffer.length > 10) this.snapshotBuffer.shift();
-
-    // Server reconciliation for local predicted kart
-    const authLocal = snap.karts.find((k) => k.id === this.localId);
-    if (authLocal) {
-      if (!this.predictedKart) {
-        this.predictedKart = createKartEntity(
-          authLocal.id,
-          authLocal.name,
-          { id: 0, x: authLocal.x, y: authLocal.y, z: authLocal.z, yaw: authLocal.yaw },
-          authLocal.loadout,
-          false
-        );
-      }
-      // Copy authoritative state & drop acked inputs
-      this.pendingInputs = this.pendingInputs.filter((p) => p.seq > authLocal.lastAckSeq);
-      Object.assign(this.predictedKart, authLocal);
-
-      // Replay unacknowledged local inputs at fixed 60 Hz step
-      const map = MAPS[snap.mapId];
-      for (const pending of this.pendingInputs) {
-        stepKartPhysics(this.predictedKart, pending.input, map, GAME_CONFIG.simDt, true);
-      }
-    }
-
+    this.netSmoother.pushSnapshot(snap, this.localId, performance.now());
     this.processSnapshotFeedback(snap);
   }
 
@@ -482,6 +461,7 @@ export class GameSessionController {
       killFeed: snap.killFeed,
       pingMs: this.pingMs,
       fps: this.fpsValue,
+      netDebug: this.netSmoother.getDebugMetrics(),
       hitMarkerTimer: this.hitMarkerTimer,
       damageFlashTimer: this.damageFlashTimer,
       activePlayers: snap.activePlayerCount,
@@ -524,9 +504,7 @@ export class GameSessionController {
     store.setSettingsOpen(false);
     store.updateHud({ rouletteWeapon: null, rouletteSpinning: false, bannerText: null });
     this.localSim = null;
-    this.predictedKart = null;
-    this.snapshotBuffer = [];
-    this.pendingInputs = [];
+    this.netSmoother.reset();
     this.sound.updateKartAudio(false, 0, false, false);
     store.setSessionMode('none');
     if (room) await room.leave().catch(() => {});
@@ -536,73 +514,18 @@ export class GameSessionController {
     this.simAcc = 0;
     this.inputSendAcc = 0;
     this.hudSyncAcc = 0;
+    this.netHudAcc = 0;
+    this.pingAcc = 0;
     this.seq = 0;
-    this.pendingInputs = [];
-    this.predictedKart = null;
-    this.snapshotBuffer = [];
+    this.pendingSubTickFire = false;
+    this.pendingSubTickRecover = false;
+    this.netSmoother.reset();
     this.lastWeaponId = null;
     this.lastDamageTaken = 0;
     this.lastShotsHit = 0;
     this.lastAlive = true;
     this.lastPhase = 'waiting';
     this.recordedCurrentMatch = false;
-  }
-
-  private getInterpolatedOnlineSnapshot(nowMs: number): MatchSnapshot | null {
-    if (this.snapshotBuffer.length === 0) return null;
-    if (this.snapshotBuffer.length === 1) return this.snapshotBuffer[0]!.snapshot;
-
-    const renderTime = nowMs - GAME_CONFIG.interpolationBufferMs;
-    let older = this.snapshotBuffer[0]!;
-    let newer = this.snapshotBuffer[this.snapshotBuffer.length - 1]!;
-    for (let i = 0; i < this.snapshotBuffer.length - 1; i++) {
-      const a = this.snapshotBuffer[i]!;
-      const b = this.snapshotBuffer[i + 1]!;
-      if (a.receivedAtMs <= renderTime && renderTime <= b.receivedAtMs) {
-        older = a;
-        newer = b;
-        break;
-      }
-    }
-
-    const span = Math.max(1, newer.receivedAtMs - older.receivedAtMs);
-    const t = Math.max(0, Math.min(1.25, (renderTime - older.receivedAtMs) / span));
-    const olderById = new Map<string, KartStateSnapshot>(older.snapshot.karts.map((k) => [k.id, k]));
-
-    const karts = newer.snapshot.karts.map((nk) => {
-      if (nk.id === this.localId && this.predictedKart && nk.alive) {
-        return {
-          ...nk,
-          x: this.predictedKart.x,
-          y: this.predictedKart.y,
-          z: this.predictedKart.z,
-          yaw: this.predictedKart.yaw,
-          pitch: this.predictedKart.pitch,
-          roll: this.predictedKart.roll,
-          steerAngle: this.predictedKart.steerAngle,
-          wheelSpin: this.predictedKart.wheelSpin,
-          speed: this.predictedKart.speed,
-          drifting: this.predictedKart.drifting,
-          driftCharge: this.predictedKart.driftCharge,
-          boosting: this.predictedKart.boosting,
-        };
-      }
-      const ok = olderById.get(nk.id);
-      if (!ok || !ok.alive || !nk.alive) return nk;
-      // Shortest-angle yaw lerp
-      const dyaw = Math.atan2(Math.sin(nk.yaw - ok.yaw), Math.cos(nk.yaw - ok.yaw));
-      return {
-        ...nk,
-        x: ok.x + (nk.x - ok.x) * t,
-        y: ok.y + (nk.y - ok.y) * t,
-        z: ok.z + (nk.z - ok.z) * t,
-        yaw: ok.yaw + dyaw * t,
-        pitch: ok.pitch + (nk.pitch - ok.pitch) * t,
-        roll: ok.roll + (nk.roll - ok.roll) * t,
-      };
-    });
-
-    return { ...newer.snapshot, karts };
   }
 
   frame(dt: number, input: SimInput, renderer: ArenaRenderer): MatchSnapshot | null {
@@ -676,46 +599,56 @@ export class GameSessionController {
     // Online Mode
     if (this.room && !this.room.reconnection.isReconnecting) {
       const snapNow = store.latestSnapshot;
+      this.netSmoother.stepFrameSmoothing(dt, snapNow ? MAPS[snapNow.mapId] : null);
       if (!this.isSpectator && snapNow?.phase === 'active') {
         this.simAcc += Math.min(0.1, dt);
         while (this.simAcc >= GAME_CONFIG.simDt) {
           this.simAcc -= GAME_CONFIG.simDt;
           this.seq += 1;
-          if (this.predictedKart && this.predictedKart.alive) {
-            stepKartPhysics(this.predictedKart, input, MAPS[snapNow.mapId], GAME_CONFIG.simDt, true);
+          if (input.fire) this.pendingSubTickFire = true;
+          if (input.recover) this.pendingSubTickRecover = true;
+          const firedWeapon = this.netSmoother.predictLocalStep(
+            this.seq,
+            input,
+            MAPS[snapNow.mapId],
+            this.localId,
+            true
+          );
+          if (firedWeapon && this.netSmoother.predictedKart) {
+            this.sound.playWeaponFire(
+              firedWeapon,
+              this.netSmoother.predictedKart,
+              this.netSmoother.predictedKart
+            );
           }
-          this.pendingInputs.push({ seq: this.seq, input });
-          if (this.pendingInputs.length > 60) this.pendingInputs.shift();
         }
 
         this.inputSendAcc += dt;
         if (this.inputSendAcc >= 1 / GAME_CONFIG.inputSendHz) {
           this.inputSendAcc = 0;
-          this.room.send('input', {
-            seq: this.seq,
-            tick: this.seq,
-            throttle: input.throttle,
-            steer: input.steer,
-            drift: input.drift,
-            fire: input.fire,
-            recover: input.recover,
-          });
-          if (input.fire && snapNow.karts.find((k) => k.id === this.localId)?.weaponId) {
-            const lk = snapNow.karts.find((k) => k.id === this.localId)!;
-            if (lk.weaponCooldown <= 0.05) {
-              this.sound.playWeaponFire(lk.weaponId!, lk, lk);
-            }
-          }
+          const payloadInput: SimInput = {
+            ...input,
+            fire: input.fire || this.pendingSubTickFire,
+            recover: input.recover || this.pendingSubTickRecover,
+          };
+          this.pendingSubTickFire = false;
+          this.pendingSubTickRecover = false;
+          this.room.send('input', this.netSmoother.buildOutgoingInputPacket(this.seq, payloadInput));
         }
       }
 
       this.pingAcc += dt;
-      if (this.pingAcc >= 2.0) {
+      if (this.pingAcc >= 1.5) {
         this.pingAcc = 0;
         this.room.send('ping', { clientTime: performance.now() });
       }
 
-      const renderSnap = this.getInterpolatedOnlineSnapshot(performance.now()) ?? snapNow;
+      const renderSnap = this.netSmoother.getInterpolatedSnapshot(performance.now(), dt, this.localId) ?? snapNow;
+      this.netHudAcc += dt;
+      if (this.netHudAcc >= 0.1) {
+        this.netHudAcc = 0;
+        store.updateHud({ netDebug: this.netSmoother.getDebugMetrics(), fps: this.fpsValue });
+      }
       if (renderSnap) {
         const local = renderSnap.karts.find((k) => k.id === this.localId);
         this.sound.updateKartAudio(
@@ -725,7 +658,6 @@ export class GameSessionController {
           Boolean(local?.drifting)
         );
         renderer.renderMatch(renderSnap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
-
       }
       return renderSnap;
     }
