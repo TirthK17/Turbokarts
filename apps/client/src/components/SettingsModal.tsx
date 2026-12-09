@@ -264,8 +264,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 {(
                   [
                     ['shadows', 'Shadows'],
-                    ['bloom', 'Glow (Bloom)'],
-                    ['antialiasing', 'Anti-Aliasing'],
+                    ['bloom', 'Glow'],
+                    ['antialiasing', 'Anti-Aliasing (on reload)'],
                     ['adaptiveResolution', 'Adaptive Resolution'],
                   ] as const
                 ).map(([key, label]) => (

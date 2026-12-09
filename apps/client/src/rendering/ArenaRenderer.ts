@@ -19,6 +19,7 @@ import { ParticleSystem } from './ParticleSystem.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
 import { createProceduralEnvMap, MAP_LIGHTING_THEMES } from './MaterialPalette.js';
+import { LightweightPostProcessor, type PostProcessFrameParams } from './PostProcessor.js';
 import {
   collectDeviceAutoSignals,
   DynamicResolutionScaler,
@@ -89,11 +90,29 @@ export class ArenaRenderer {
   private cameraEye = new THREE.Vector3(0, 8, -14);
   private cameraTarget = new THREE.Vector3(0, 1.5, 0);
   private shakeIntensity = 0;
+  private damagePulse = 0;
+  private prevLocalTotalHp = -1;
   private settings: GameSettings;
   private resolvedAutoTier: QualityTier;
   private effectiveProfile: EffectiveQualityProfile;
   private readonly resolutionScaler = new DynamicResolutionScaler();
   private readonly glRendererName: string;
+  private postProcessor: LightweightPostProcessor | null = null;
+  private postSupported = true;
+  private postThrottledOff = false;
+  private postOverloadSec = 0;
+  private lastFrameUsedPost = false;
+  private readonly postParams: PostProcessFrameParams = {
+    bloomEnabled: false,
+    bloomThreshold: 0.75,
+    bloomIntensity: 0.55,
+    vignetteStrength: 0.14,
+    colorGradeStrength: 1.0,
+    speedEffect: 0,
+    damagePulse: 0,
+    reducedMotion: false,
+    exposure: 1.12,
+  };
   private autoSampleElapsedSec = 0;
   private autoSampleSumMs = 0;
   private autoSampleFrames = 0;
@@ -181,7 +200,13 @@ export class ArenaRenderer {
     this.mysteryBoxTex = createMysteryBoxTexture();
     const capacity = Math.max(...Object.values(MAPS).map(map => map.mysteryBoxes.length));
     this.boxCubes = new THREE.InstancedMesh(new THREE.BoxGeometry(1.55, 1.55, 1.55),
-      new THREE.MeshStandardMaterial({ map: this.mysteryBoxTex, roughness: 0.3 }), capacity);
+      new THREE.MeshStandardMaterial({
+        map: this.mysteryBoxTex,
+        emissive: '#fbbf24',
+        emissiveMap: this.mysteryBoxTex,
+        emissiveIntensity: 0.42,
+        roughness: 0.28,
+      }), capacity);
     this.boxRings = new THREE.InstancedMesh(new THREE.RingGeometry(0.95, 1.28, 20),
       new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.65 }), capacity);
     this.boxCubes.castShadow = true;
@@ -219,7 +244,7 @@ export class ArenaRenderer {
       textures: this.renderer.info.memory.textures,
       dynamicScale: Number(this.effectiveProfile.effectiveRenderScale.toFixed(2)),
       effectiveDpr: Number(this.effectiveProfile.effectiveDpr.toFixed(2)),
-      postProcessing: this.effectiveProfile.postProcessing.enabled,
+      postProcessing: this.lastFrameUsedPost,
       shadowsEnabled: this.effectiveProfile.shadowsEnabled,
       glRenderer: this.glRendererName,
     };
@@ -229,6 +254,8 @@ export class ArenaRenderer {
     const prevProfile = this.effectiveProfile;
     const prevBaseScale = this.settings.renderScale;
     this.settings = settings;
+    this.postThrottledOff = false;
+    this.postOverloadSec = 0;
     if (Math.abs(prevBaseScale - settings.renderScale) > 0.001) {
       this.resolutionScaler.reset(settings.renderScale);
     }
@@ -526,7 +553,13 @@ export class ArenaRenderer {
     this.camera.position.set(camX, 6.35, 4.5 + camDist);
     this.camera.lookAt(camX + 0.5, 5.05, 4.5);
     this.animateEnvironment(timeSec, dt);
-    this.renderer.render(this.scene, this.camera);
+
+    // No post-processing on Low; garage showroom gets gentle bloom+grade on Medium+
+    const allowShowcasePost =
+      this.effectiveProfile.tier !== 'low' &&
+      !this.postThrottledOff &&
+      (isGarage || this.effectiveProfile.postProcessing.enabled);
+    this.renderFinalPass(allowShowcasePost, 0, 0, 1.12);
   }
 
   renderMatch(
@@ -582,6 +615,15 @@ export class ArenaRenderer {
         );
         this.renderer.setPixelRatio(this.effectiveProfile.effectiveDpr);
       }
+      // Disable post-processing automatically if frame budget is consistently exceeded
+      if (this.lastFrameUsedPost && frameMs > this.effectiveProfile.targetFrameMs * 1.45) {
+        this.postOverloadSec += dt;
+        if (this.postOverloadSec >= 3.0) {
+          this.postThrottledOff = true;
+        }
+      } else {
+        this.postOverloadSec = Math.max(0, this.postOverloadSec - dt * 0.5);
+      }
     }
     const localFollow = snapshot.karts.find((k) => k.id === localId) ?? snapshot.karts[0] ?? null;
     if (localFollow) {
@@ -610,8 +652,14 @@ export class ArenaRenderer {
       transform.updateMatrix();
       this.boxRings.setMatrixAt(visible++, transform.matrix);
     }
+    const useRealBloom =
+      this.effectiveProfile.tier !== 'low' &&
+      this.effectiveProfile.postProcessing.bloom &&
+      !this.postThrottledOff &&
+      this.postSupported;
     this.boxCubes.visible = true;
-    this.boxRings.visible = this.effectiveProfile.postProcessing.bloom || this.effectiveProfile.tier === 'low';
+    // Keep ring meshes as Low-tier fallback (or when real bloom is disabled/throttled)
+    this.boxRings.visible = !useRealBloom || this.effectiveProfile.tier === 'low';
     this.boxCubes.count = this.boxRings.count = visible;
     this.boxCubes.instanceMatrix.needsUpdate = this.boxRings.instanceMatrix.needsUpdate = true;
 
@@ -718,6 +766,83 @@ export class ArenaRenderer {
     }
 
     this.animateEnvironment(timeSec, dt);
+
+    // Track local damage vignette pulse and speed radial blur cleanly
+    if (localKartSnap) {
+      const totalHp = localKartSnap.hp + localKartSnap.shieldHp;
+      if (this.prevLocalTotalHp >= 0 && totalHp < this.prevLocalTotalHp && localKartSnap.alive) {
+        this.damagePulse = Math.min(1, this.damagePulse + Math.max(0.35, (this.prevLocalTotalHp - totalHp) / 35));
+      }
+      this.prevLocalTotalHp = totalHp;
+    } else {
+      this.prevLocalTotalHp = -1;
+    }
+    this.damagePulse = Math.max(0, this.damagePulse - dt * 2.6);
+
+    const speedEffect =
+      localKartSnap && localKartSnap.alive && !this.settings.reducedMotion
+        ? localKartSnap.turboRushTimer > 0
+          ? 1.0
+          : localKartSnap.boosting
+          ? 0.65
+          : Math.max(0, Math.min(0.45, (localKartSnap.speed - 25) / 14))
+        : 0;
+
+    const strongDesktop = !this.glRendererName.toLowerCase().includes('swiftshader') &&
+      this.effectiveProfile.tier === 'medium' &&
+      this.effectiveProfile.postProcessing.bloom;
+    const allowMatchPost =
+      this.effectiveProfile.tier !== 'low' &&
+      !this.postThrottledOff &&
+      (this.effectiveProfile.postProcessing.enabled || strongDesktop);
+    const themeExposure = MAP_LIGHTING_THEMES[snapshot.mapId].exposure;
+    this.renderFinalPass(allowMatchPost, speedEffect, this.damagePulse, themeExposure);
+  }
+
+  private renderFinalPass(
+    allowPost: boolean,
+    speedEffect: number,
+    damagePulse: number,
+    exposure: number
+  ): void {
+    if (allowPost && this.postSupported) {
+      if (!this.postProcessor) {
+        const w = Math.max(2, this.renderer.domElement.width);
+        const h = Math.max(2, this.renderer.domElement.height);
+        this.postProcessor = new LightweightPostProcessor(
+          this.renderer,
+          w,
+          h,
+          this.effectiveProfile.antialiasing
+        );
+        if (!this.postProcessor.isAvailable()) {
+          this.postSupported = false;
+          this.postProcessor.dispose();
+          this.postProcessor = null;
+        }
+      }
+      if (this.postProcessor && this.postProcessor.isAvailable()) {
+        this.postProcessor.resize(
+          this.renderer.domElement.width,
+          this.renderer.domElement.height
+        );
+        this.postParams.bloomEnabled = this.effectiveProfile.postProcessing.bloom;
+        this.postParams.bloomThreshold = this.effectiveProfile.postProcessing.bloomThreshold;
+        this.postParams.bloomIntensity = this.effectiveProfile.postProcessing.bloomIntensity || 0.5;
+        this.postParams.vignetteStrength = this.effectiveProfile.postProcessing.vignette ? 0.14 : 0;
+        this.postParams.colorGradeStrength = this.effectiveProfile.postProcessing.colorGrade ? 1.0 : 0;
+        this.postParams.speedEffect = speedEffect;
+        this.postParams.damagePulse = damagePulse;
+        this.postParams.reducedMotion = this.settings.reducedMotion;
+        this.postParams.exposure = exposure;
+        if (this.postProcessor.render(this.renderer, this.scene, this.camera, this.postParams)) {
+          this.lastFrameUsedPost = true;
+          return;
+        }
+        this.postSupported = false;
+      }
+    }
+    this.lastFrameUsedPost = false;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -768,9 +893,14 @@ export class ArenaRenderer {
       this.shakeIntensity = 0;
     }
 
-    const targetFov =
-      this.settings.fov +
-      (k.turboRushTimer > 0 ? 12 : k.boosting ? 8 : Math.min(5, k.speed * 0.15));
+    const fovBoost = this.settings.reducedMotion
+      ? 0
+      : k.turboRushTimer > 0
+      ? 12
+      : k.boosting
+      ? 8
+      : Math.min(5, k.speed * 0.15);
+    const targetFov = this.settings.fov + fovBoost;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6 * dt));
       this.camera.updateProjectionMatrix();
@@ -860,6 +990,7 @@ export class ArenaRenderer {
     });
     this.sunLight.shadow.dispose();
     this.envMapTex?.dispose();
+    this.postProcessor?.dispose();
     this.particles.dispose();
     this.groundEffects.dispose();
     this.mysteryBoxTex.dispose();

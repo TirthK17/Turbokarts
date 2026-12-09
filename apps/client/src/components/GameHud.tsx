@@ -76,7 +76,7 @@ export function GameHud({
       {hud.damageFlashTimer > 0 && (
         <div
           className="pointer-events-none fixed inset-0 z-10 border-[12px] border-rose-500/45 transition-opacity"
-          style={{ opacity: Math.min(1, hud.damageFlashTimer * 2) }}
+          style={{ opacity: reduceMotion ? 0.14 : Math.min(1, hud.damageFlashTimer * 2) }}
         />
       )}
       {hud.seekerLockWarning && local?.alive && (
