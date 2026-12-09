@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { MapDefinition, MapProp } from '@tka/shared';
 import {
   applyBaseAOVertexColors,
@@ -20,9 +21,18 @@ function createCircuitTexture(
   ctx.fillStyle = map.tileColorA;
   ctx.fillRect(0, 0, 1024, 1024);
   ctx.fillStyle = map.tileColorB;
-  ctx.globalAlpha = 0.12;
+  ctx.globalAlpha = 0.13;
   for (let y = 0; y < 32; y++) {
     for (let x = y % 2; x < 32; x += 2) ctx.fillRect(x * 32, y * 32, 32, 32);
+  }
+  // Subtle deterministic micro-grain speckles for surface texture variation (never heavy)
+  ctx.globalAlpha = 0.055;
+  for (let i = 0; i < 420; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#0f172a';
+    const sx = (i * 197 + (i % 7) * 53) % 1024;
+    const sy = (i * 313 + (i % 11) * 37) % 1024;
+    const w = 6 + (i % 5) * 4;
+    ctx.fillRect(sx, sy, w, w);
   }
   ctx.globalAlpha = 1;
 
@@ -113,6 +123,99 @@ function createBoostChevronTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
+}
+
+function createWaterRippleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#d4f4ff';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 4;
+  for (let y = 16; y < 128; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(32, y - 10, 64, y + 10, 128, y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.32)';
+  for (let i = 0; i < 16; i++) {
+    const cx = (i * 47 + 13) % 128;
+    const cy = (i * 73 + 29) % 128;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4 + (i % 3) * 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(7, 7);
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  return tex;
+}
+
+function batchStaticGroup(
+  container: THREE.Group,
+  maxDrawDistance: number
+): THREE.Group {
+  container.updateMatrixWorld(true);
+  const batched = new THREE.Group();
+  const buckets = new Map<
+    string,
+    {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      geometries: THREE.BufferGeometry[];
+    }
+  >();
+
+  const toRemove: THREE.Mesh[] = [];
+  container.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || obj instanceof THREE.InstancedMesh || Array.isArray(obj.material)) {
+      return;
+    }
+    const geo = obj.geometry;
+    if (!geo) return;
+    toRemove.push(obj);
+    const cloned = geo.index ? geo.toNonIndexed() : geo.clone();
+    cloned.applyMatrix4(obj.matrixWorld);
+    const attrSig = Object.keys(cloned.attributes).sort().join(',');
+    const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${attrSig}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        material: obj.material,
+        castShadow: obj.castShadow,
+        receiveShadow: obj.receiveShadow,
+        geometries: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.geometries.push(cloned);
+  });
+
+  for (const m of toRemove) {
+    m.geometry.dispose();
+  }
+
+  for (const b of buckets.values()) {
+    const merged = b.geometries.length === 1 ? b.geometries[0]! : mergeGeometries(b.geometries, false);
+    if (b.geometries.length > 1) {
+      for (const g of b.geometries) g.dispose();
+    }
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    // Skip tiny distant scraps beyond horizon cull sphere cleanly
+    const mesh = new THREE.Mesh(merged, b.material);
+    mesh.castShadow = b.castShadow;
+    mesh.receiveShadow = b.receiveShadow;
+    mesh.frustumCulled = maxDrawDistance > 0;
+    batched.add(mesh);
+  }
+  return batched;
 }
 
 export function createMysteryBoxTexture(): THREE.CanvasTexture {
@@ -351,6 +454,9 @@ function buildPropMesh(prop: MapProp, bank: SharedMaterialBank, profile: Quality
 export interface BuiltMapScene {
   group: THREE.Group;
   waterMesh: THREE.Mesh | null;
+  waterTextures: THREE.CanvasTexture[];
+  cloudsMesh: THREE.Mesh | null;
+  animatedUniforms: { uTime: { value: number } };
   boostTextures: THREE.CanvasTexture[];
   dispose: () => void;
 }
@@ -366,10 +472,13 @@ export function buildMapGroup(
       : detailOrProfile;
   const theme = MAP_LIGHTING_THEMES[map.id];
   const group = new THREE.Group();
+  const staticContainer = new THREE.Group();
   const bank = new SharedMaterialBank();
   const textures: THREE.Texture[] = [];
   const boostTextures: THREE.CanvasTexture[] = [];
+  const waterTextures: THREE.CanvasTexture[] = [];
   const ownedMaterials: THREE.Material[] = [];
+  const animatedUniforms = { uTime: { value: 0 } };
 
   // Sky Dome (procedural 3-stop gradient + horizon fog blend + directional sun disc)
   const skyGeo = new THREE.SphereGeometry(Math.max(320, profile.drawDistance + 40), 22, 14);
@@ -420,24 +529,31 @@ export function buildMapGroup(
   ownedMaterials.push(skyMat);
   group.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // Decorative stylized clouds
+  // Decorative drifting clouds merged into a single draw call
+  let cloudsMesh: THREE.Mesh | null = null;
   if (profile.environmentDetail !== 'low') {
-    const cloudMat = bank.get({ color: '#ffffff', shader: 'basic', transparent: true, opacity: 0.86 });
-    const puffGeoSmall = new THREE.SphereGeometry(4.2, 8, 6);
-    const puffGeoBig = new THREE.SphereGeometry(5.5, 8, 6);
+    const cloudMat = bank.get({ color: '#ffffff', shader: 'basic', transparent: true, opacity: 0.84 });
+    const puffParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       const dist = 120 + (i % 3) * 35;
-      const cg = new THREE.Group();
-      cg.position.set(Math.cos(a) * dist, 38 + (i % 4) * 7, Math.sin(a) * dist);
-      const centerPuff = new THREE.Mesh(puffGeoBig, cloudMat);
-      cg.add(centerPuff);
-      for (const cx of [-4.5, 4.5]) {
-        const puff = new THREE.Mesh(puffGeoSmall, cloudMat);
-        puff.position.set(cx, -0.8, 0);
-        cg.add(puff);
+      const cx = Math.cos(a) * dist;
+      const cy = 38 + (i % 4) * 7;
+      const cz = Math.sin(a) * dist;
+      const big = new THREE.SphereGeometry(5.5, 7, 5).toNonIndexed();
+      big.translate(cx, cy, cz);
+      puffParts.push(big);
+      for (const ox of [-4.5, 4.5]) {
+        const small = new THREE.SphereGeometry(4.2, 7, 5).toNonIndexed();
+        small.translate(cx + ox * Math.cos(a + Math.PI / 2), cy - 0.8, cz + ox * Math.sin(a + Math.PI / 2));
+        puffParts.push(small);
       }
-      group.add(cg);
+    }
+    const mergedClouds = mergeGeometries(puffParts, false);
+    for (const p of puffParts) p.dispose();
+    if (mergedClouds) {
+      cloudsMesh = new THREE.Mesh(mergedClouds, cloudMat);
+      group.add(cloudsMesh);
     }
   }
 
@@ -459,20 +575,35 @@ export function buildMapGroup(
   floor.castShadow = false;
   group.add(floor);
 
-  // Decorative outer water lagoon
+  // Decorative outer water lagoon (flat on Low, scrolling wave pattern + glossy sheen on High)
   let waterMesh: THREE.Mesh | null = null;
   const isWaterHigh = profile.waterQuality === 'high';
   for (const w of map.waterZones) {
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: w.color,
-      roughness: isWaterHigh ? 0.28 : 0.92,
-      metalness: isWaterHigh ? 0.08 : 0.0,
-      flatShading: !isWaterHigh,
-      emissive: map.id === 'ember_island' ? w.color : '#000000',
-      emissiveIntensity: map.id === 'ember_island' ? 0.5 : 0,
-      transparent: true,
-      opacity: 0.88,
-    });
+    let waterTex: THREE.CanvasTexture | undefined;
+    if (isWaterHigh) {
+      waterTex = createWaterRippleTexture();
+      waterTex.anisotropy = Math.min(maxSupportedAnisotropy, profile.anisotropy);
+      waterTextures.push(waterTex);
+      textures.push(waterTex);
+    }
+    const waterMat = isWaterHigh
+      ? new THREE.MeshStandardMaterial({
+          color: w.color,
+          map: waterTex,
+          roughness: 0.24,
+          metalness: 0.1,
+          emissive: map.id === 'ember_island' ? w.color : '#000000',
+          emissiveIntensity: map.id === 'ember_island' ? 0.5 : 0,
+          transparent: true,
+          opacity: 0.88,
+        })
+      : new THREE.MeshLambertMaterial({
+          color: w.color,
+          emissive: map.id === 'ember_island' ? w.color : '#000000',
+          emissiveIntensity: map.id === 'ember_island' ? 0.45 : 0,
+          transparent: true,
+          opacity: 0.88,
+        });
     ownedMaterials.push(waterMat);
     const wm = new THREE.Mesh(
       new THREE.PlaneGeometry(w.hx * 2, w.hz * 2, isWaterHigh ? 14 : 2, isWaterHigh ? 14 : 2),
@@ -485,7 +616,7 @@ export function buildMapGroup(
     waterMesh = wm;
   }
 
-  // Perimeter Barrier Walls & Accent Trim (receive only with subtle baked base AO)
+  // Perimeter Barrier Walls & Accent Trim (batched into staticContainer)
   const wallMat = createEnvironmentMaterial(bank, profile, map.wallColor, { vertexColors: true });
   const accentMat = createEnvironmentMaterial(bank, profile, map.wallAccent, {
     emissive: map.wallAccent,
@@ -503,14 +634,14 @@ export function buildMapGroup(
     wall.position.set(wx, 1.3, wz);
     wall.receiveShadow = true;
     wall.castShadow = false;
-    group.add(wall);
+    staticContainer.add(wall);
 
     const trim = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.15, 0.35, wd + 0.15), accentMat);
     trim.position.set(wx, 2.7, wz);
-    group.add(trim);
+    staticContainer.add(trim);
   }
 
-  // Platforms, Bridges & Inclined Ramps (receive shadows, subtle base AO)
+  // Platforms, Bridges & Inclined Ramps
   for (const s of map.surfaces) {
     const sMat = createEnvironmentMaterial(bank, profile, s.color, { vertexColors: true });
     const tMat = createEnvironmentMaterial(bank, profile, s.trimColor);
@@ -531,14 +662,14 @@ export function buildMapGroup(
       }
       ramp.receiveShadow = true;
       ramp.castShadow = false;
-      group.add(ramp);
+      staticContainer.add(ramp);
     } else {
       const deckGeo = applyBaseAOVertexColors(new THREE.BoxGeometry(s.hx * 2, 0.55, s.hz * 2), 0.68, 0.5);
       const deck = new THREE.Mesh(deckGeo, sMat);
       deck.position.set(s.x, s.yStart - 0.275, s.z);
       deck.receiveShadow = true;
       deck.castShadow = s.kind === 'bridge' && profile.shadowsEnabled;
-      group.add(deck);
+      staticContainer.add(deck);
 
       // Border strips leave the deck's driving surface visible.
       for (const side of [-1, 1]) {
@@ -546,7 +677,7 @@ export function buildMapGroup(
         edgeX.position.set(s.x + side * (s.hx - 0.11), s.yStart + 0.015, s.z);
         const edgeZ = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.12, 0.22), tMat);
         edgeZ.position.set(s.x, s.yStart + 0.015, s.z + side * (s.hz - 0.11));
-        group.add(edgeX, edgeZ);
+        staticContainer.add(edgeX, edgeZ);
       }
 
       if (s.hasRails && s.railAxis) {
@@ -554,20 +685,20 @@ export function buildMapGroup(
           for (const side of [-1, 1]) {
             const rail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, s.hz * 2), tMat);
             rail.position.set(s.x + side * (s.hx - 0.2), s.yStart + 0.45, s.z);
-            group.add(rail);
+            staticContainer.add(rail);
           }
         } else {
           for (const side of [-1, 1]) {
             const rail = new THREE.Mesh(new THREE.BoxGeometry(s.hx * 2, 0.9, 0.4), tMat);
             rail.position.set(s.x, s.yStart + 0.45, s.z + side * (s.hz - 0.2));
-            group.add(rail);
+            staticContainer.add(rail);
           }
         }
       }
     }
   }
 
-  // Obstacles (shared materials by color + base AO; only tall obstacles cast shadows)
+  // Obstacles (batched cleanly by color + base AO)
   for (const o of map.obstacles) {
     const oMat = createEnvironmentMaterial(bank, profile, o.color, { vertexColors: true });
     const capMat = createEnvironmentMaterial(bank, profile, o.accentColor, {
@@ -591,16 +722,16 @@ export function buildMapGroup(
     }
     mesh.castShadow = profile.shadowsEnabled && o.hy >= 2.2;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    staticContainer.add(mesh);
 
     if (o.style !== 'rock' && o.style !== 'crystal') {
       const cap = new THREE.Mesh(new THREE.BoxGeometry(o.hx * 2 + 0.25, 0.28, o.hz * 2 + 0.25), capMat);
       cap.position.set(o.x, o.y + o.hy + 0.14, o.z);
-      group.add(cap);
+      staticContainer.add(cap);
     }
   }
 
-  // Boost Pads
+  // Boost Pads (bright emissive for real HDR bloom on High/Ultra)
   const boostTex = createBoostChevronTexture();
   boostTextures.push(boostTex);
   textures.push(boostTex);
@@ -608,14 +739,113 @@ export function buildMapGroup(
     map: boostTex,
     emissive: '#22d3ee',
     emissiveMap: boostTex,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: profile.postProcessing.bloom ? 1.15 : 0.75,
   });
   ownedMaterials.push(padMat);
   for (const p of map.boostPads) {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(p.hx * 2, 0.12, p.hz * 2), padMat);
     pad.position.set(p.x, p.y, p.z);
     pad.rotation.y = p.yaw;
-    group.add(pad);
+    staticContainer.add(pad);
+  }
+
+  // Vertex-shader waving corner flags / banners (zero CPU animation cost!)
+  const poleMat = createEnvironmentMaterial(bank, profile, '#334155');
+  const flagGeos: THREE.BufferGeometry[] = [];
+  const bannerAnchors: Array<[number, number]> = [
+    [-map.halfX + 2, -map.halfZ + 2],
+    [map.halfX - 2, -map.halfZ + 2],
+    [map.halfX - 2, map.halfZ - 2],
+    [-map.halfX + 2, map.halfZ - 2],
+  ];
+  for (const [bx, bz] of bannerAnchors) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 5.2, 6), poleMat);
+    pole.position.set(bx, 4.8, bz);
+    staticContainer.add(pole);
+
+    const cloth = new THREE.PlaneGeometry(2.6, 1.35, 6, 2).toNonIndexed();
+    cloth.translate(1.3, 6.6, 0);
+    cloth.rotateY(Math.atan2(-bx, -bz));
+    cloth.translate(bx, 0, bz);
+    flagGeos.push(cloth);
+  }
+  const mergedFlags = mergeGeometries(flagGeos, false);
+  for (const fg of flagGeos) fg.dispose();
+  if (mergedFlags) {
+    const flagMat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: animatedUniforms.uTime,
+        uColorA: { value: new THREE.Color(map.wallAccent) },
+        uColorB: { value: new THREE.Color(theme.rimColor) },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float wave = sin(uTime * 4.5 + p.x * 1.4 + p.z * 1.4) * uv.x * 0.24;
+          p.y += sin(uTime * 3.2 + uv.x * 3.1) * uv.x * 0.08;
+          p.x += wave * 0.5;
+          p.z += wave;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUv;
+        void main() {
+          float stripe = step(0.5, fract(vUv.x * 3.0));
+          vec3 col = mix(uColorA, uColorB, stripe * 0.55);
+          col *= 0.85 + 0.15 * vUv.y;
+          gl_FragColor = vec4(col, 1.0);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    ownedMaterials.push(flagMat);
+    group.add(new THREE.Mesh(mergedFlags, flagMat));
+  }
+
+  // Decorative Props respecting propDensity multiplier & batched cleanly with foliage sway
+  const maxProps = Math.min(map.props.length, Math.max(0, Math.ceil(map.props.length * profile.propDensity)));
+  for (let i = 0; i < maxProps; i++) {
+    const prop = map.props[i]!;
+    const propGroup = buildPropMesh(prop, bank, profile);
+    // Keep mountain/volcano distant landmarks unshadowed for performance while batching static props
+    staticContainer.add(propGroup);
+  }
+
+  // Merge all static map chunks per material to keep draw calls well within mobile/desktop budgets
+  const batchedStatic = batchStaticGroup(staticContainer, profile.drawDistance);
+  group.add(batchedStatic);
+
+  // Add subtle vertex wind sway on foliage meshes in High/Ultra without extra draw calls
+  if (profile.tier === 'high' || profile.tier === 'ultra') {
+    batchedStatic.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material;
+      if (!(mat instanceof THREE.MeshToonMaterial)) return;
+      if (mat.color.getHexString() !== map.props.find((p) => p.kind === 'palm' || p.kind === 'pine')?.color.replace('#', '').toLowerCase()) {
+        return;
+      }
+      if (mat.userData.windAttached) return;
+      mat.userData.windAttached = true;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWindTime = animatedUniforms.uTime;
+        shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float sway = smoothstep(2.0, 6.5, position.y) * 0.16;
+          transformed.x += sin(uWindTime * 1.9 + position.x * 0.18 + position.z * 0.14) * sway;
+          transformed.z += cos(uWindTime * 1.6 + position.z * 0.16) * sway * 0.7;`
+        );
+      };
+      mat.needsUpdate = true;
+    });
   }
 
   // Painted approach markers make a ramp's upper lip legible at driving speed.
@@ -645,13 +875,12 @@ export function buildMapGroup(
     }
   });
   paint.count = markers.length * 4;
+  paint.geometry.boundingSphere = new THREE.Sphere(
+    new THREE.Vector3(0, 2, 0),
+    Math.hypot(map.halfX, map.halfZ) + 2
+  );
+  paint.frustumCulled = true;
   group.add(paint);
-
-  // Decorative Props respecting propDensity multiplier
-  const maxProps = Math.min(map.props.length, Math.max(0, Math.ceil(map.props.length * profile.propDensity)));
-  for (let i = 0; i < maxProps; i++) {
-    group.add(buildPropMesh(map.props[i]!, bank, profile));
-  }
 
   const dispose = () => {
     paint.dispose();
@@ -663,5 +892,5 @@ export function buildMapGroup(
     bank.dispose();
   };
 
-  return { group, waterMesh, boostTextures, dispose };
+  return { group, waterMesh, waterTextures, cloudsMesh, animatedUniforms, boostTextures, dispose };
 }

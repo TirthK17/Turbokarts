@@ -143,7 +143,7 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     drawDistance: 330,
     envMapQuality: 'procedural_pmrem',
     waterQuality: 'high',
-    kartShaderQuality: 'pbr',
+    kartShaderQuality: 'clearcoat',
     propShaderQuality: 'toon',
     maxNameplates: 16,
     nameplateDistance: 110,

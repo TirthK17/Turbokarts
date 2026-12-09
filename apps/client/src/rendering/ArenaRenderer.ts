@@ -73,6 +73,8 @@ export class ArenaRenderer {
   private builtMap: BuiltMapScene | null = null;
   private currentMapId: MapId | null = null;
   private kartRigs = new Map<string, KartVisualRig>();
+  private readonly seenKartIds = new Set<string>();
+  private readonly nameplateSlots: Array<{ rig: KartVisualRig; distSq: number }> = [];
   private boxCubes: THREE.InstancedMesh;
   private boxRings: THREE.InstancedMesh;
   private boxTransform = new THREE.Object3D();
@@ -212,7 +214,7 @@ export class ArenaRenderer {
     this.boxCubes.castShadow = true;
     for (const mesh of [this.boxCubes, this.boxRings]) {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
+      mesh.frustumCulled = true;
       this.scene.add(mesh);
     }
 
@@ -399,6 +401,15 @@ export class ArenaRenderer {
 
     this.builtMap = buildMapGroup(map, this.effectiveProfile, this.maxSupportedAnisotropy);
     this.scene.add(this.builtMap.group);
+
+    // Give instanced mystery box pools an accurate arena-wide bounding sphere so frustum culling stays enabled cleanly
+    const boxSphereRadius = Math.hypot(map.halfX, map.halfZ) + 6;
+    for (const inst of [this.boxCubes, this.boxRings]) {
+      if (!inst.geometry.boundingSphere) inst.geometry.boundingSphere = new THREE.Sphere();
+      inst.geometry.boundingSphere.center.set(0, 2, 0);
+      inst.geometry.boundingSphere.radius = boxSphereRadius;
+      inst.boundingSphere = inst.geometry.boundingSphere;
+    }
   }
 
   private spawnExpandingRing(x: number, y: number, z: number, color: string, maxRadius: number, life = 0.42, withArcs = false): void {
@@ -663,11 +674,17 @@ export class ArenaRenderer {
     this.boxCubes.count = this.boxRings.count = visible;
     this.boxCubes.instanceMatrix.needsUpdate = this.boxRings.instanceMatrix.needsUpdate = true;
 
-    // 2. Sync Kart Rigs
-    const seenKarts = new Set<string>();
+    // 2. Sync Kart Rigs + Nameplate Distance Culling & Cap (zero allocations)
+    this.seenKartIds.clear();
     let localKartSnap = null;
+    let npCount = 0;
+    const maxNp = this.effectiveProfile.maxNameplates;
+    const maxNpDistSq = this.effectiveProfile.nameplateDistance * this.effectiveProfile.nameplateDistance;
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+
     for (const ks of snapshot.karts) {
-      seenKarts.add(ks.id);
+      this.seenKartIds.add(ks.id);
       if (ks.id === localId) localKartSnap = ks;
       let rig = this.kartRigs.get(ks.id);
       const lKey = JSON.stringify(ks.loadout) + '|' + ks.name + '|' + this.effectiveProfile.kartShaderQuality;
@@ -686,19 +703,38 @@ export class ArenaRenderer {
         this.scene.add(rig.root);
         this.kartRigs.set(ks.id, rig);
       }
-      // Hide local player's overhead nameplate so center screen stays clear; show for all opponents
-      rig.nameSprite.visible = ks.id !== localId;
+
+      // Start hidden; re-enabled below only for nearest maxNameplates opponents within culling radius
+      rig.nameSprite.visible = false;
+      if (ks.id !== localId && ks.alive && maxNp > 0) {
+        const dx = ks.x - camX;
+        const dz = ks.z - camZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq <= maxNpDistSq) {
+          let slot = this.nameplateSlots[npCount];
+          if (!slot) {
+            slot = { rig, distSq };
+            this.nameplateSlots.push(slot);
+          } else {
+            slot.rig = rig;
+            slot.distSq = distSq;
+          }
+          npCount++;
+        }
+      }
+
       const hadShield = rig.lastShieldHp > 0;
       updateKartVisualRig(rig, ks, ks.id === localId, timeSec, ks.id === localId && braking, this.settings.reducedMotion, dt);
       if (hadShield && ks.shieldHp === 0 && ks.alive) {
         this.particles.emitBurst(ks.x, ks.y + 1.0, ks.z, '#34d399', 10, 9, 0.38);
       }
 
-      // Drift smoke & boost trails
-      if (ks.alive && this.settings.particles !== 'low') {
+      // Drift smoke & boost sparks scaled cleanly by active particle budget
+      if (ks.alive && this.effectiveProfile.particleBudget > 150) {
         const s = Math.sin(ks.yaw);
         const c = Math.cos(ks.yaw);
-        if (ks.drifting && Math.random() < 0.65) {
+        const emitProb = this.effectiveProfile.particleBudget >= 800 ? 0.65 : 0.35;
+        if (ks.drifting && Math.random() < emitProb) {
           this.particles.emit(
             ks.x - s * 1.1 + c * (Math.random() > 0.5 ? 0.85 : -0.85),
             ks.y + 0.25,
@@ -713,7 +749,7 @@ export class ArenaRenderer {
             2
           );
         }
-        if (ks.boosting && Math.random() < 0.7) {
+        if (ks.boosting && Math.random() < emitProb) {
           this.particles.emit(
             ks.x - s * 1.6,
             ks.y + 0.6,
@@ -729,8 +765,22 @@ export class ArenaRenderer {
         }
       }
     }
+    // Simple in-place selection of nearest maxNp opponent nameplates (no temporary arrays)
+    for (let i = 0; i < Math.min(maxNp, npCount); i++) {
+      let minIdx = i;
+      for (let j = i + 1; j < npCount; j++) {
+        if (this.nameplateSlots[j]!.distSq < this.nameplateSlots[minIdx]!.distSq) minIdx = j;
+      }
+      if (minIdx !== i) {
+        const tmp = this.nameplateSlots[i]!;
+        this.nameplateSlots[i] = this.nameplateSlots[minIdx]!;
+        this.nameplateSlots[minIdx] = tmp;
+      }
+      this.nameplateSlots[i]!.rig.nameSprite.visible = true;
+    }
+
     for (const [kid, rig] of this.kartRigs.entries()) {
-      if (!seenKarts.has(kid)) {
+      if (!this.seenKartIds.has(kid)) {
         this.scene.remove(rig.root);
         disposeKartVisualRig(rig);
         this.kartRigs.delete(kid);
@@ -913,10 +963,20 @@ export class ArenaRenderer {
   private animateEnvironment(timeSec: number, dt: number): void {
     this.particles.update(dt);
     if (this.builtMap) {
+      this.builtMap.animatedUniforms.uTime.value = this.settings.reducedMotion ? 0 : timeSec;
+      if (this.builtMap.cloudsMesh && !this.settings.reducedMotion) {
+        this.builtMap.cloudsMesh.rotation.y = timeSec * 0.012;
+      }
       for (const bt of this.builtMap.boostTextures) {
         bt.offset.y = -(timeSec * 1.8) % 1;
       }
       if (this.builtMap.waterMesh && this.effectiveProfile.waterQuality === 'high') {
+        if (!this.settings.reducedMotion) {
+          for (const wt of this.builtMap.waterTextures) {
+            wt.offset.x = (timeSec * 0.032) % 1;
+            wt.offset.y = (timeSec * 0.022) % 1;
+          }
+        }
         this.builtMap.waterMesh.position.y = (this.builtMap.waterMesh.userData.baseY as number) +
           (this.settings.reducedMotion ? 0 : Math.sin(timeSec * 1.4) * 0.08);
       }
