@@ -61,6 +61,50 @@ async function main() {
       await page.getByRole('button', { name: 'BACK TO MENU' }).click();
     }
 
+    console.log('E2E: graphics presets, static showcase, live FPS, reduced motion and recommended reset');
+    await page.getByRole('button', { name: 'SETTINGS', exact: true }).click();
+    const settingsDialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settingsDialog.getByRole('button', { name: 'low', exact: true }).click();
+    if (await settingsDialog.getByRole('button', { name: 'low', exact: true }).getAttribute('aria-pressed') !== 'true') {
+      throw Error('Graphics preset selection is not accessible');
+    }
+    await settingsDialog.getByRole('combobox', { name: 'FPS Limit' }).selectOption('30');
+    await page.waitForFunction(() => {
+      const s = (window as any).TurboKartsDebug.snapshot();
+      return s.fps > 0 && s.fps <= 34 && s.graphics.tier === 'low';
+    });
+    const stillFrames = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames);
+    await page.waitForTimeout(450);
+    if (await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames) !== stillFrames) {
+      throw Error('Low menu showcase keeps drawing unchanged frames');
+    }
+    await settingsDialog.getByRole('button', { name: 'high', exact: true }).click();
+    await page.waitForFunction(count => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames > count + 1, stillFrames);
+    await settingsDialog.getByRole('checkbox', { name: 'Reduced Motion', exact: true }).check();
+    await page.waitForTimeout(150);
+    const reduced = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics);
+    await page.waitForTimeout(400);
+    const afterReduced = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().graphics);
+    if (reduced.showcaseWheelRotation !== afterReduced.showcaseWheelRotation || reduced.renderedFrames !== afterReduced.renderedFrames) {
+      throw Error('Reduced Motion showcase still animates');
+    }
+    await page.setViewportSize({ width: 1200, height: 720 });
+    await page.waitForFunction(count => (window as any).TurboKartsDebug.snapshot().graphics.renderedFrames > count, reduced.renderedFrames);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await settingsDialog.getByRole('button', { name: 'audio', exact: true }).click();
+    await settingsDialog.getByRole('slider', { name: /Master Volume/ }).fill('0.25');
+    await settingsDialog.getByRole('button', { name: 'graphics', exact: true }).click();
+    await settingsDialog.getByRole('button', { name: 'RESET TO RECOMMENDED', exact: true }).click();
+    await page.waitForFunction(() => (window as any).TurboKartsDebug.snapshot().settings.graphicsPreset === 'auto');
+    const recommended = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().settings);
+    if (recommended.masterVolume !== 0.25 || recommended.fpsLimit !== 30 || !recommended.reducedMotion) {
+      throw Error('Recommended graphics reset changed unrelated preferences');
+    }
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'e2e_settings.png') });
+    await settingsDialog.getByRole('checkbox', { name: 'Reduced Motion', exact: true }).uncheck();
+    await settingsDialog.getByRole('combobox', { name: 'FPS Limit' }).selectOption('0');
+    await settingsDialog.getByRole('button', { name: 'DONE', exact: true }).click();
+
     // Open Practice modal & start offline match
     await desktopCtx.setOffline(true);
     const offlineRequests: string[] = [];
@@ -102,8 +146,8 @@ async function main() {
     await page.waitForTimeout(350);
     if (await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().timeRemainingSec) !== pausedClock) throw Error('Practice clock advanced while paused');
     await page.getByRole('button', { name: 'DONE' }).click();
-    console.log('E2E: new arena previews and both expansion maps offline');
-    for (const mapId of ['ember_island', 'alpine_rush']) {
+    console.log('E2E: imported art and offline driving across all seven arenas');
+    for (const mapId of ['tropical_turbo_bay', 'neon_metro', 'canyon_chaos', 'cosmic_circuit', 'candy_kingdom', 'ember_island', 'alpine_rush']) {
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'LEAVE MATCH' }).click();
       await page.getByRole('button', { name: 'MAPS', exact: true }).click();
@@ -116,8 +160,15 @@ async function main() {
       }, mapId, { timeout: 15000 });
       const start = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().localKart);
       await page.keyboard.down('KeyW');
-      await page.waitForTimeout(1000);
-      await page.keyboard.up('KeyW');
+      try {
+        // Software WebGL can run below real time; assert actual movement, not a fixed wall-clock delay.
+        await page.waitForFunction(origin => {
+          const kart = (window as any).TurboKartsDebug.snapshot().localKart;
+          return kart && Math.hypot(kart.x - origin.x, kart.z - origin.z) >= 3;
+        }, { x: start.x, z: start.z }, { timeout: 8000 });
+      } finally {
+        await page.keyboard.up('KeyW');
+      }
       const finish = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().localKart);
       if (Math.hypot(finish.x - start.x, finish.z - start.z) < 3) throw Error(`Unable to drive on ${mapId}`);
       if (shotDir) await page.screenshot({ path: path.join(shotDir, `e2e_${mapId}.png`) });
@@ -153,6 +204,18 @@ async function main() {
     }
 
     await mPage.setViewportSize({ width: 844, height: 390 });
+    await mPage.evaluate(() => {
+      const root = document.documentElement;
+      root.style.setProperty('--safe-top', '28px');
+      root.style.setProperty('--safe-left', '36px');
+      root.style.setProperty('--safe-right', '36px');
+      const hud = getComputedStyle(document.querySelector('.tka-hud-safe')!);
+      const touch = getComputedStyle(document.querySelector('.tka-touch-safe')!);
+      if (parseFloat(hud.paddingTop) < 28 || parseFloat(hud.paddingLeft) < 36 ||
+          parseFloat(touch.paddingLeft) < 36 || parseFloat(touch.paddingRight) < 36) {
+        throw Error('HUD or touch controls overlap simulated safe areas');
+      }
+    });
     const gas = await mPage.getByRole('button', { name: 'GAS', exact: true }).boundingBox();
     if (!gas) throw Error('Landscape gas pedal missing');
     const touch = await mobileCtx.newCDPSession(mPage);
@@ -203,7 +266,7 @@ async function main() {
     if (errors.length > 0) {
       throw new Error(`Browser console/page errors detected:\n${errors.join('\n')}`);
     }
-    console.log('E2E PASS: offline drive and pause, seven-map catalog, both expansion maps offline, mobile portrait/landscape touch, Ember Island private invite, two-player race, reload reconnection, results, rematch and career history.');
+    console.log('E2E PASS: graphics presets/reset/FPS/reduced motion, all seven arenas offline, mobile portrait/landscape touch and safe areas, Ember Island private invite, two-player race, reload reconnection, results, rematch and career history.');
   } finally {
     await browser.close();
     await srv.gameServer.gracefullyShutdown(false);

@@ -2,64 +2,6 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { DRIVER_CATALOG, type KartLoadout, type KartStateSnapshot } from '@tka/shared';
-import { createSharedToonGradientMap } from './MaterialPalette.js';
-import type { ShaderQualityLevel } from './QualityProfile.js';
-
-let cachedKartGradient: THREE.DataTexture | null = null;
-function getKartToonGradient(): THREE.DataTexture {
-  if (!cachedKartGradient) {
-    cachedKartGradient = createSharedToonGradientMap();
-  }
-  return cachedKartGradient;
-}
-
-function makeKartMaterial(
-  color: string,
-  shader: ShaderQualityLevel,
-  opts: {
-    heroPaint?: boolean;
-    roughness?: number;
-    metalness?: number;
-    emissive?: string;
-    emissiveIntensity?: number;
-  } = {}
-): THREE.Material {
-  if (shader === 'lambert') {
-    return new THREE.MeshLambertMaterial({
-      color,
-      emissive: opts.emissive ?? '#000000',
-      emissiveIntensity: opts.emissiveIntensity ?? 0,
-    });
-  }
-  if (shader === 'toon') {
-    return new THREE.MeshToonMaterial({
-      color,
-      gradientMap: getKartToonGradient(),
-      emissive: opts.emissive ?? '#000000',
-      emissiveIntensity: opts.emissiveIntensity ?? 0,
-    });
-  }
-  if (shader === 'clearcoat' && opts.heroPaint) {
-    return new THREE.MeshPhysicalMaterial({
-      color,
-      roughness: opts.roughness ?? 0.34,
-      metalness: opts.metalness ?? 0.08,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.05,
-      emissive: opts.emissive ?? '#000000',
-      emissiveIntensity: opts.emissiveIntensity ?? 0,
-    });
-  }
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: opts.roughness ?? 0.45,
-    metalness: opts.metalness ?? 0.08,
-    envMapIntensity: 0.9,
-    emissive: opts.emissive ?? '#000000',
-    emissiveIntensity: opts.emissiveIntensity ?? 0,
-  });
-}
 
 export interface KartVisualRig {
   root: THREE.Group;
@@ -72,15 +14,13 @@ export interface KartVisualRig {
   spinShieldGroup: THREE.Group;
   frostAura: THREE.Mesh;
   nameSprite: THREE.Sprite;
-  nameCanvas: HTMLCanvasElement | null;
-  nameTex: THREE.Texture;
+  nameCanvas: HTMLCanvasElement;
+  nameTex: THREE.CanvasTexture;
   lastHpText: string;
   lastShieldHp: number;
-  lastAlive: boolean;
   shieldPulseTimer: number;
   spinAngle: number;
-  bodyMaterials: THREE.Material[];
-  shaderQuality: ShaderQualityLevel;
+  bodyMaterials: THREE.MeshStandardMaterial[];
   loadoutKey: string;
 }
 
@@ -133,30 +73,26 @@ function drawNameplate(
   }
 }
 
-export function buildKartVisualRig(
-  loadout: KartLoadout,
-  name: string,
-  isLocal: boolean,
-  shaderQuality: ShaderQualityLevel = 'pbr'
-): KartVisualRig {
+export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: boolean): KartVisualRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const bodyMaterials: THREE.Material[] = [];
-  const mainMat = makeKartMaterial(loadout.bodyColor, shaderQuality, {
-    heroPaint: true,
-    roughness: 0.36,
-    metalness: 0.06,
+  const bodyMaterials: THREE.MeshStandardMaterial[] = [];
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: loadout.bodyColor,
+    roughness: 0.42,
+    metalness: 0.04,
   });
-  const accentMat = makeKartMaterial(loadout.accentColor, shaderQuality, {
-    heroPaint: true,
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: loadout.accentColor,
     roughness: 0.3,
     metalness: 0.08,
   });
-  const darkMat = makeKartMaterial('#0f172a', shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: '#0f172a',
     roughness: 0.65,
-    metalness: 0.18,
+    metalness: 0.2,
   });
   bodyMaterials.push(mainMat, accentMat);
 
@@ -172,22 +108,22 @@ export function buildKartVisualRig(
   frameMesh.castShadow = true;
   bodyGroup.add(frameMesh);
 
-  // Main body hull customized by chassis family (1-seg bevel keeps kart <= 1,500 tris)
+  // Main body hull customized by chassis family
   const hullGeo = isCyber
     ? new THREE.BoxGeometry(1.55, 0.42, 2.35)
     : isBuggy
-    ? new RoundedBoxGeometry(1.38, 0.34, 2.2, 1, 0.12)
-    : new RoundedBoxGeometry(1.58, 0.44, 2.3, 1, 0.14);
+    ? new RoundedBoxGeometry(1.38, 0.34, 2.2, 2, 0.12)
+    : new RoundedBoxGeometry(1.58, 0.44, 2.3, 2, 0.16);
   const hullMesh = new THREE.Mesh(hullGeo, mainMat);
   hullMesh.position.set(0, 0.68, -0.05);
   hullMesh.castShadow = true;
   hullMesh.receiveShadow = true;
   bodyGroup.add(hullMesh);
 
-  // Sloped front nose cone + front aero splitter
+  // Sloped front nose cone
   const noseGeo = isRocket
-    ? new THREE.ConeGeometry(0.68, 1.1, 10)
-    : new THREE.BoxGeometry(1.26, 0.3, 0.92);
+    ? new THREE.ConeGeometry(0.68, 1.1, 12)
+    : new RoundedBoxGeometry(1.26, 0.32, 0.92, 2, 0.12);
   const noseMesh = new THREE.Mesh(noseGeo, mainMat);
   if (isRocket) {
     noseMesh.rotation.x = Math.PI / 2;
@@ -199,18 +135,14 @@ export function buildKartVisualRig(
   noseMesh.castShadow = true;
   bodyGroup.add(noseMesh);
 
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.08, 0.28), accentMat);
-  splitter.position.set(0, 0.34, 1.44);
-  bodyGroup.add(splitter);
-
   // Decal / racing stripe
   const livery = new THREE.Group();
   livery.position.set(0, 0.915, 0.12);
   bodyGroup.add(livery);
   if (loadout.decal === 'checker') {
-    for (let i = 0; i < 6; i++) {
-      const tile = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, 0.24), accentMat);
-      tile.position.set(((i % 2) - 0.5) * 0.52 + (Math.floor(i / 2) % 2) * 0.24 - 0.12, 0, Math.floor(i / 2) * 0.28 - 0.15);
+    for (let i = 0; i < 12; i++) {
+      const tile = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.02, 0.16), accentMat);
+      tile.position.set(((i % 3) - 1) * 0.4 + (Math.floor(i / 3) % 2) * 0.2 - 0.1, 0, Math.floor(i / 3) * 0.16);
       livery.add(tile);
     }
   } else {
@@ -231,30 +163,51 @@ export function buildKartVisualRig(
     }
   }
 
-  // Side pods
-  for (const sx of [-0.82, 0.82]) {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 1.35), accentMat);
-    pod.position.set(sx, 0.64, 0.05);
-    pod.castShadow = true;
+  // Sweep the sidepod from a low nose to a raised rear shoulder. The section
+  // lies in the longitudinal/vertical plane, with its painted face outboard.
+  const panel = new THREE.Shape();
+  panel.moveTo(-0.87, 0.04);
+  panel.lineTo(-0.43, 0.20);
+  panel.lineTo(0.44, isBuggy || isMonster ? 0.37 : 0.27);
+  panel.lineTo(0.73, 0.14);
+  panel.lineTo(0.65, -0.12);
+  panel.lineTo(-0.55, -0.15);
+  panel.closePath();
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.ExtrudeGeometry(panel, {
+      depth: 0.21, bevelEnabled: true, bevelSegments: 1, steps: 1,
+      bevelThickness: 0.035, bevelSize: 0.04,
+    }), accentMat);
+    pod.rotation.y = Math.PI / 2;
+    pod.position.set(side * 0.86 - 0.105, 0.65, 0.08);
     bodyGroup.add(pod);
+    for (let slot = 0; slot < 3; slot++) {
+      const louvre = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.065), darkMat);
+      louvre.position.set(side * 1.002, 0.74, -0.24 + slot * 0.14);
+      louvre.rotation.x = -0.48;
+      bodyGroup.add(louvre);
+    }
+    const helmetBand = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.028, 5, 12), accentMat);
+    helmetBand.rotation.y = Math.PI / 2;
+    helmetBand.position.set(side * 0.285, 1.7, -0.12);
+    bodyGroup.add(helmetBand);
+  }
+
+  // Finned rear diffuser is visible from the chase camera.
+  for (const x of [-0.72, -0.24, 0.24, 0.72]) {
+    const vane = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.19, 0.43), darkMat);
+    vane.position.set(x, 0.39, -1.34);
+    vane.rotation.x = -0.18;
+    bodyGroup.add(vane);
   }
 
   // Front & rear bumpers
-  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 0.24), darkMat);
+  const frontBumper = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.22, 0.24, 2, 0.09), darkMat);
   frontBumper.position.set(0, 0.48, 1.38);
   bodyGroup.add(frontBumper);
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.24, 0.24), darkMat);
+  const rearBumper = new THREE.Mesh(new RoundedBoxGeometry(1.88, 0.24, 0.24, 2, 0.09), darkMat);
   rearBumper.position.set(0, 0.49, -1.38);
   bodyGroup.add(rearBumper);
-
-  // Low-poly baseline rear spoiler lip so every kart keeps a sharp racing silhouette
-  if (loadout.accessory !== 'turbo_wing') {
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.26), accentMat);
-    lip.position.set(0, 0.97, -1.2);
-    lip.rotation.x = 0.25;
-    lip.castShadow = true;
-    bodyGroup.add(lip);
-  }
 
   // Headlights & Brake lights
   const headMat = new THREE.MeshStandardMaterial({
@@ -288,7 +241,7 @@ export function buildKartVisualRig(
     star.position.set(-0.62, 2.12, -1.05);
     bodyGroup.add(star);
   } else if (loadout.accessory === 'halo_ring') {
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.045, 5, 14), accentMat);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.045, 6, 20), accentMat);
     halo.rotation.x = Math.PI / 2;
     halo.position.set(0, 2.35, -0.15);
     bodyGroup.add(halo);
@@ -316,33 +269,15 @@ export function buildKartVisualRig(
       : loadout.exhaust === 'violet_nebula'
       ? '#c084fc'
       : '#22d3ee';
-  const rimColor =
-    loadout.wheels === 'gold_alloy'
-      ? '#facc15'
-      : loadout.wheels === 'neon_disc'
-      ? '#22d3ee'
-      : '#cbd5e1';
-  const rimMat = makeKartMaterial(rimColor, shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
-    metalness: 0.65,
-    roughness: 0.25,
-    emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
-    emissiveIntensity: loadout.wheels === 'neon_disc' ? 0.6 : 0,
-  });
-
   const exhaustFlames: THREE.Mesh[] = [];
   for (const ex of [-0.46, 0.46]) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.45, 8), darkMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.45, 10), darkMat);
     pipe.rotation.x = Math.PI / 2;
     pipe.position.set(ex, 0.62, -1.42);
     bodyGroup.add(pipe);
 
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.115, 0.12, 8), rimMat);
-    tip.rotation.x = Math.PI / 2;
-    tip.position.set(ex, 0.62, -1.62);
-    bodyGroup.add(tip);
-
     const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.14, 0.72, 8),
+      new THREE.ConeGeometry(0.14, 0.72, 10),
       new THREE.MeshBasicMaterial({ color: exhaustColor, transparent: true, opacity: 0.9 })
     );
     flame.rotation.x = -Math.PI / 2;
@@ -353,21 +288,19 @@ export function buildKartVisualRig(
   }
 
   // Seat & Driver character
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.48, 0.72), darkMat);
+  const seat = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.48, 0.72, 2, 0.13), darkMat);
   seat.position.set(0, 0.95, -0.25);
   bodyGroup.add(seat);
 
   const driverDef = DRIVER_CATALOG.find((d) => d.id === loadout.driver) ?? DRIVER_CATALOG[0]!;
-  const driverMat = makeKartMaterial(driverDef.primaryColor, shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
-    roughness: 0.45,
-  });
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.52, 8), driverMat);
+  const driverMat = new THREE.MeshStandardMaterial({ color: driverDef.primaryColor, roughness: 0.45 });
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.52, 12), driverMat);
   torso.position.set(0, 1.28, -0.15);
   torso.castShadow = true;
   bodyGroup.add(torso);
 
   const head = new THREE.Mesh(
-    loadout.driver === 'astro_bot' ? new THREE.BoxGeometry(0.5, 0.46, 0.46) : new THREE.SphereGeometry(0.31, 10, 8),
+    loadout.driver === 'astro_bot' ? new RoundedBoxGeometry(0.52, 0.48, 0.48, 2, 0.1) : new THREE.SphereGeometry(0.31, 18, 14),
     driverMat
   );
   head.position.set(0, 1.72, -0.12);
@@ -375,7 +308,7 @@ export function buildKartVisualRig(
   bodyGroup.add(head);
 
   const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.4, 0.18, 0.16),
+    new RoundedBoxGeometry(0.42, 0.19, 0.16, 2, 0.06),
     new THREE.MeshStandardMaterial({ color: '#20354e', roughness: 0.24, metalness: 0.15 })
   );
   visor.position.set(0, 1.73, 0.1);
@@ -383,14 +316,14 @@ export function buildKartVisualRig(
 
   const visorGlow = new THREE.MeshBasicMaterial({ color: '#f2ffff' });
   for (const side of [-1, 1]) {
-    const glove = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), darkMat);
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), darkMat);
     glove.position.set(side * 0.17, 1.22, 0.36);
     bodyGroup.add(glove);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.085, 0.34, 6), driverMat);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.24, 2, 6), driverMat);
     arm.rotation.x = -1.0;
     arm.position.set(side * 0.21, 1.29, 0.14);
     bodyGroup.add(arm);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 0.02), visorGlow);
+    const eye = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.075, 0.02, 1, 0.009), visorGlow);
     eye.position.set(side * 0.09, 1.75, 0.19);
     bodyGroup.add(eye);
   }
@@ -404,7 +337,7 @@ export function buildKartVisualRig(
     bodyGroup.add(crown);
   } else if (loadout.driver === 'turbo_fox' || loadout.helmet === 'bunny_ears' || loadout.helmet === 'horns') {
     for (const ex of [-0.14, 0.14]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 6), accentMat);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 8), accentMat);
       ear.position.set(ex, 2.02, -0.12);
       ear.rotation.z = ex < 0 ? 0.2 : -0.2;
       bodyGroup.add(ear);
@@ -412,7 +345,7 @@ export function buildKartVisualRig(
   }
 
   // Steering wheel
-  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.035, 5, 10), darkMat);
+  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.035, 8, 16), darkMat);
   steeringWheel.position.set(0, 1.2, 0.42);
   steeringWheel.rotation.x = -0.5;
   bodyGroup.add(steeringWheel);
@@ -420,8 +353,18 @@ export function buildKartVisualRig(
   // 4 Wheels
   const wheelRadius = isMonster ? 0.56 : 0.44;
   const wheelWidth = isMonster || loadout.wheels === 'offroad' ? 0.46 : 0.34;
-  const tireMat = makeKartMaterial('#111827', shaderQuality === 'clearcoat' ? 'pbr' : shaderQuality, {
-    roughness: 0.8,
+  const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
+  const rimColor =
+    loadout.wheels === 'gold_alloy'
+      ? '#facc15'
+      : loadout.wheels === 'neon_disc'
+      ? '#22d3ee'
+      : '#cbd5e1';
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: rimColor,
+    metalness: 0.65,
+    roughness: 0.25,
+    emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
   });
 
   const frontWheelPivots: THREE.Group[] = [];
@@ -436,14 +379,14 @@ export function buildKartVisualRig(
   for (const [wx, wz, isFront] of wheelPositions) {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wheelRadius, wz);
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 10), tireMat);
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 20), tireMat);
     tire.geometry.rotateZ(Math.PI / 2);
     tire.castShadow = true;
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth + 0.03, 8), rimMat);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth + 0.03, 12), rimMat);
     rim.geometry.rotateZ(Math.PI / 2);
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const spoke = new THREE.Mesh(new THREE.BoxGeometry(wheelWidth + 0.055, 0.06, wheelRadius * 0.94), accentMat);
-      spoke.rotation.x = i * Math.PI / 2;
+      spoke.rotation.x = i * Math.PI / 3;
       rim.add(spoke);
     }
     tire.add(rim);
@@ -455,7 +398,7 @@ export function buildKartVisualRig(
 
   // Protective Bubble Dome (translucent emerald sphere with subtle equator ring)
   const shieldDome = new THREE.Mesh(
-    new THREE.SphereGeometry(2.05, 14, 10),
+    new THREE.SphereGeometry(2.05, 18, 14),
     new THREE.MeshBasicMaterial({
       color: '#34d399',
       transparent: true,
@@ -465,7 +408,7 @@ export function buildKartVisualRig(
     })
   );
   const shieldRing = new THREE.Mesh(
-    new THREE.TorusGeometry(2.02, 0.045, 5, 16),
+    new THREE.TorusGeometry(2.02, 0.045, 6, 24),
     new THREE.MeshBasicMaterial({ color: '#a7f3d0', transparent: true, opacity: 0.45, depthWrite: false })
   );
   shieldRing.rotation.x = Math.PI / 2;
@@ -566,17 +509,11 @@ export function buildKartVisualRig(
   }
 
   // Overhead Nameplate + Health Bar
-  const nameCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  let nameTex: THREE.Texture;
-  if (nameCanvas) {
-    nameCanvas.width = 256;
-    nameCanvas.height = 72;
-    drawNameplate(nameCanvas, name, 100, 100, 0, isLocal, false);
-    nameTex = new THREE.CanvasTexture(nameCanvas);
-  } else {
-    nameTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
-    nameTex.needsUpdate = true;
-  }
+  const nameCanvas = document.createElement('canvas');
+  nameCanvas.width = 256;
+  nameCanvas.height = 72;
+  drawNameplate(nameCanvas, name, 100, 100, 0, isLocal, false);
+  const nameTex = new THREE.CanvasTexture(nameCanvas);
   const spriteMat = new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthTest: false });
   const nameSprite = new THREE.Sprite(spriteMat);
   nameSprite.position.set(0, 2.95, 0);
@@ -598,11 +535,9 @@ export function buildKartVisualRig(
     nameTex,
     lastHpText: '',
     lastShieldHp: 0,
-    lastAlive: true,
     shieldPulseTimer: 0,
     spinAngle: 0,
     bodyMaterials,
-    shaderQuality,
     loadoutKey: JSON.stringify(loadout),
   };
 }
@@ -622,11 +557,6 @@ export function updateKartVisualRig(
   rig.root.position.set(snap.x, snap.y, snap.z);
   rig.root.rotation.set(0, snap.yaw, 0);
   const lean = reducedMotion ? 0 : snap.steerAngle * Math.min(1, snap.speed / 18) * 0.12;
-  const suspBob =
-    snap.grounded && !reducedMotion
-      ? Math.sin(timeSec * 14 + snap.x * 0.4 + snap.z * 0.3) * Math.min(0.032, snap.speed * 0.0014)
-      : 0;
-  rig.bodyGroup.position.y = suspBob;
   rig.bodyGroup.rotation.set(snap.pitch + (braking && !reducedMotion ? 0.045 : 0), 0, snap.roll - lean);
 
   for (const pivot of rig.frontWheelPivots) {
@@ -646,14 +576,13 @@ export function updateKartVisualRig(
 
   for (const bl of rig.brakeLights) {
     const m = bl.material as THREE.MeshStandardMaterial;
-    if ('emissiveIntensity' in m) m.emissiveIntensity = braking ? 2.0 : 0.45;
+    m.emissiveIntensity = braking ? 2.0 : 0.45;
   }
 
   if (snap.shieldHp < rig.lastShieldHp && snap.shieldHp > 0) {
     rig.shieldPulseTimer = 0.24;
   }
   rig.lastShieldHp = snap.shieldHp;
-  rig.lastAlive = snap.alive;
   rig.shieldPulseTimer = Math.max(0, rig.shieldPulseTimer - dt);
 
   rig.shieldDome.visible = snap.shieldHp > 0 || snap.spawnProtection > 0;
@@ -690,7 +619,7 @@ export function updateKartVisualRig(
 
   // Hide overhead nameplate for local player in hood camera; show for opponents
   const hpKey = `${snap.name}|${snap.hp}|${snap.shieldHp}|${snap.spawnProtection > 0 ? 1 : 0}`;
-  if (hpKey !== rig.lastHpText && rig.nameCanvas) {
+  if (hpKey !== rig.lastHpText) {
     rig.lastHpText = hpKey;
     drawNameplate(
       rig.nameCanvas,
@@ -703,24 +632,6 @@ export function updateKartVisualRig(
     );
     rig.nameTex.needsUpdate = true;
   }
-}
-
-export function countRigTriangles(rig: KartVisualRig, includeAuras = false): number {
-  let total = 0;
-  rig.root.traverse((obj) => {
-    if (!includeAuras) {
-      let cur: THREE.Object3D | null = obj;
-      while (cur) {
-        if (cur === rig.shieldDome || cur === rig.spinShieldGroup || cur === rig.frostAura) return;
-        cur = cur.parent;
-      }
-    }
-    if (obj instanceof THREE.Mesh && obj.geometry) {
-      const geo = obj.geometry;
-      total += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3;
-    }
-  });
-  return Math.round(total);
 }
 
 export function disposeKartVisualRig(rig: KartVisualRig): void {

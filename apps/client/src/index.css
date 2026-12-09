@@ -118,6 +118,27 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   .starting-grid footer { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .confetti-piece { animation: none; }
-  button { transition: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after { animation: none !important; transition: none !important; }
+
+.tka-touch-safe {
+  padding-left: max(1rem, var(--safe-left));
+  padding-right: max(1rem, var(--safe-right));
+}
+.tka-hud-safe {
+  padding: max(.5rem, var(--safe-top)) max(.5rem, var(--safe-right)) .5rem max(.5rem, var(--safe-left));
+}
+.tka-hud-bottom-safe {
+  padding-left: max(.75rem, var(--safe-left));
+  padding-right: max(.75rem, var(--safe-right));
+  padding-bottom: var(--safe-bottom);
+}
+@media (min-width: 640px) {
+  .tka-touch-safe { padding-left: max(2rem, var(--safe-left)); padding-right: max(2rem, var(--safe-right)); }
+  .tka-hud-safe { padding: max(1rem, var(--safe-top)) max(1rem, var(--safe-right)) 1rem max(1rem, var(--safe-left)); }
+  .tka-hud-bottom-safe { padding-left: max(1.25rem, var(--safe-left)); padding-right: max(1.25rem, var(--safe-right)); }
 }

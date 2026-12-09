@@ -5,15 +5,6 @@ import {
   type GameSettings,
   type GraphicsPreset,
 } from '@tka/shared';
-import {
-  collectDeviceAutoSignals,
-  persistAutoTier,
-  pickAutoTierFromSignals,
-  PRESET_DESCRIPTIONS,
-  QUALITY_PROFILES,
-  type AutoTierSignals,
-  type QualityTier,
-} from '../rendering/QualityProfile.js';
 
 export interface RebindResult {
   ok: boolean;
@@ -78,12 +69,58 @@ export function tryRebindKey(
   };
 }
 
-export type DeviceGraphicsSignals = AutoTierSignals;
-export type ResolvedQualityTier = QualityTier;
-export { PRESET_DESCRIPTIONS };
+export interface DeviceGraphicsSignals {
+  coarsePointer: boolean;
+  deviceMemoryGb?: number;
+  hardwareConcurrency?: number;
+  avgFrameMs?: number;
+}
+
+export type ResolvedQualityTier = 'low' | 'medium' | 'high';
+
+export const PRESET_DESCRIPTIONS: Record<GraphicsPreset, string> = {
+  auto: 'Recommended for this device using hardware and frame timing.',
+  low: 'Lower resolution, fewer effects and a still menu showcase to save GPU work.',
+  medium: 'Balanced resolution, shadows and effects.',
+  high: 'Full scenery, particles, animated water and pickup glow.',
+  ultra: 'High detail with increased render resolution for sharper edges.',
+  custom: 'Your individual graphics choices. Select a preset to reset graphics only.',
+};
+
+/** Auto uses the detail level applied by detection; custom keeps its chosen detail budget. */
+export function getRenderTier(settings: GameSettings): ResolvedQualityTier | 'ultra' {
+  const preset = settings.graphicsPreset;
+  return preset === 'auto' || preset === 'custom' ? settings.environmentDetail : preset;
+}
+
+export function getRenderPixelRatio(settings: GameSettings, devicePixelRatio: number): number {
+  const tier = getRenderTier(settings);
+  const cap = tier === 'low' ? 0.85 : tier === 'medium' ? 1.15 : 1.5;
+  return Math.min(devicePixelRatio || 1, cap) * Math.max(0.5, Math.min(1.5, settings.renderScale));
+}
 
 export function pickAutoPresetFromSignals(signals: DeviceGraphicsSignals): ResolvedQualityTier {
-  return pickAutoTierFromSignals(signals);
+  const { coarsePointer, deviceMemoryGb, hardwareConcurrency, avgFrameMs } = signals;
+
+  if (
+    (coarsePointer && deviceMemoryGb !== undefined && deviceMemoryGb <= 4) ||
+    (deviceMemoryGb !== undefined && deviceMemoryGb <= 2) ||
+    (hardwareConcurrency !== undefined && hardwareConcurrency <= 2) ||
+    (avgFrameMs !== undefined && avgFrameMs > 28)
+  ) {
+    return 'low';
+  }
+
+  if (
+    coarsePointer ||
+    (deviceMemoryGb !== undefined && deviceMemoryGb <= 6) ||
+    (hardwareConcurrency !== undefined && hardwareConcurrency <= 4) ||
+    (avgFrameMs !== undefined && avgFrameMs > 19.5)
+  ) {
+    return 'medium';
+  }
+
+  return 'high';
 }
 
 export function buildPresetPatch(
@@ -92,19 +129,39 @@ export function buildPresetPatch(
 ): Partial<GameSettings> {
   if (preset === 'custom') return { graphicsPreset: 'custom' };
   const effective = preset === 'auto' ? resolvedAutoTier : preset;
-  const profile = QUALITY_PROFILES[effective];
-  const particleLevel: 'low' | 'medium' | 'high' =
-    effective === 'low' ? 'low' : effective === 'medium' ? 'medium' : 'high';
+  if (effective === 'low') {
+    return {
+      graphicsPreset: preset,
+      shadows: false,
+      bloom: false,
+      particles: 'low',
+      waterQuality: 'low',
+      environmentDetail: 'low',
+      antialiasing: false,
+      renderScale: 0.85,
+    };
+  }
+  if (effective === 'medium') {
+    return {
+      graphicsPreset: preset,
+      shadows: true,
+      bloom: false,
+      particles: 'medium',
+      waterQuality: 'low',
+      environmentDetail: 'medium',
+      antialiasing: true,
+      renderScale: 1.0,
+    };
+  }
   return {
     graphicsPreset: preset,
-    shadows: profile.shadowsEnabled,
-    bloom: profile.postProcessing.bloom,
-    particles: particleLevel,
-    waterQuality: profile.waterQuality,
-    environmentDetail: profile.environmentDetail,
-    antialiasing: profile.antialiasing,
-    renderScale: profile.recommendedRenderScale,
-    adaptiveResolution: preset === 'auto',
+    shadows: true,
+    bloom: true,
+    particles: 'high',
+    waterQuality: 'high',
+    environmentDetail: 'high',
+    antialiasing: true,
+    renderScale: preset === 'ultra' ? 1.25 : 1.0,
   };
 }
 
@@ -125,14 +182,18 @@ export async function measureFrameSampleMs(samples = 8): Promise<number> {
 }
 
 export async function detectAutoGraphicsTier(): Promise<ResolvedQualityTier> {
-  const baseSignals = collectDeviceAutoSignals();
+  const coarsePointer =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+  const nav = typeof navigator !== 'undefined' ? (navigator as { deviceMemory?: number; hardwareConcurrency?: number }) : {};
   const avgFrameMs = await measureFrameSampleMs(8);
-  const tier = pickAutoTierFromSignals({
-    ...baseSignals,
+  return pickAutoPresetFromSignals({
+    coarsePointer,
+    deviceMemoryGb: nav.deviceMemory,
+    hardwareConcurrency: nav.hardwareConcurrency,
     avgFrameMs,
   });
-  persistAutoTier(tier);
-  return tier;
 }
 
 export function computeFillGridBotCount(activeHumans: number, currentBots: number, targetGrid = 6): number {

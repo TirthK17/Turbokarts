@@ -9,7 +9,7 @@ import {
   type WeaponId,
 } from '@tka/shared';
 import { sampleGroundHeight } from '@tka/simulation';
-import type { ParticleSystem, PooledRibbonTrails } from './ParticleSystem.js';
+import type { ParticleSystem } from './ParticleSystem.js';
 
 export interface WeaponVisualUpdateOpts {
   timeSec?: number;
@@ -41,13 +41,13 @@ interface SharedAssetBank {
   scatterTracerMat: THREE.MeshBasicMaterial;
 
   rocketNoseGeo: THREE.BufferGeometry;
-  rocketBodyGeo: THREE.CylinderGeometry;
+  rocketBodyGeo: THREE.LatheGeometry;
   rocketDarkMat: THREE.MeshStandardMaterial;
   rocketRedMat: THREE.MeshStandardMaterial;
   rocketWhiteMat: THREE.MeshStandardMaterial;
   rocketFlameGeo: THREE.ConeGeometry;
   rocketFlameMat: THREE.MeshBasicMaterial;
-  rocketNozzleGeo: THREE.CylinderGeometry;
+  rocketNozzleGeo: THREE.LatheGeometry;
 
   seekerHeadGeo: THREE.SphereGeometry;
   seekerBodyGeo: THREE.BufferGeometry;
@@ -66,7 +66,7 @@ interface SharedAssetBank {
   bubbleBombMat: THREE.MeshStandardMaterial;
   bubbleSparkMat: THREE.MeshBasicMaterial;
 
-  mineDiscGeo: THREE.CylinderGeometry;
+  mineDiscGeo: THREE.LatheGeometry;
   mineSpikesGeo: THREE.BufferGeometry;
   mineDomeGeo: THREE.SphereGeometry;
   mineBaseMat: THREE.MeshStandardMaterial;
@@ -169,16 +169,33 @@ function createSharedAssetBank(): SharedAssetBank {
   bandPart.translate(0, 0, 0.16);
   const rocketRedParts: THREE.BufferGeometry[] = [nosePart, bandPart];
   for (let i = 0; i < 4; i++) {
-    const finPart = new THREE.BoxGeometry(0.07, 0.38, 0.36);
+    const vane = new THREE.Shape();
+    vane.moveTo(-0.15, 0.0);
+    vane.lineTo(-0.34, 0.36);
+    vane.lineTo(-0.15, 0.36);
+    vane.lineTo(0.24, 0.0);
+    vane.closePath();
+    const finPart = new THREE.ExtrudeGeometry(vane, { depth: 0.055, bevelEnabled: false });
+    finPart.translate(0, 0, -0.0275);
+    finPart.rotateY(-Math.PI / 2);
     const angle = (i * Math.PI) / 2 + Math.PI / 4;
     finPart.rotateZ(-angle);
     finPart.translate(Math.sin(angle) * 0.34, Math.cos(angle) * 0.34, -0.34);
     rocketRedParts.push(finPart);
   }
   const rocketNoseGeo = mergeRegistered(geometries, rocketRedParts);
-  const rocketBodyGeo = regGeo(new THREE.CylinderGeometry(0.3, 0.3, 0.96, 10));
+  const rocketBodyGeo = regGeo(new THREE.LatheGeometry([
+    new THREE.Vector2(0.19, -0.51), new THREE.Vector2(0.30, -0.39),
+    new THREE.Vector2(0.29, -0.29), new THREE.Vector2(0.32, -0.26),
+    new THREE.Vector2(0.32, -0.20), new THREE.Vector2(0.29, -0.17),
+    new THREE.Vector2(0.31, 0.44),
+  ], 14));
   rocketBodyGeo.rotateX(Math.PI / 2);
-  const rocketNozzleGeo = regGeo(new THREE.CylinderGeometry(0.2, 0.28, 0.24, 10));
+  const rocketNozzleGeo = regGeo(new THREE.LatheGeometry([
+    new THREE.Vector2(0.12, 0.04), new THREE.Vector2(0.19, -0.15),
+    new THREE.Vector2(0.26, -0.15), new THREE.Vector2(0.23, -0.07),
+    new THREE.Vector2(0.18, 0.01), new THREE.Vector2(0.21, 0.15),
+  ], 12));
   rocketNozzleGeo.rotateX(Math.PI / 2);
   const rocketFlameGeo = regGeo(new THREE.ConeGeometry(0.26, 0.95, 8));
   rocketFlameGeo.rotateX(-Math.PI / 2);
@@ -249,7 +266,12 @@ function createSharedAssetBank(): SharedAssetBank {
   const bubbleSparkMat = regMat(new THREE.MeshBasicMaterial({ color: '#fde047' }));
 
   // Pop Mine (merged rim + 8 spikes into 1 mesh!)
-  const mineDiscGeo = regGeo(new THREE.CylinderGeometry(0.84, 0.94, 0.24, 12));
+  const mineDiscGeo = regGeo(new THREE.LatheGeometry([
+    new THREE.Vector2(0, -0.14), new THREE.Vector2(0.70, -0.14),
+    new THREE.Vector2(0.95, -0.07), new THREE.Vector2(0.95, 0.01),
+    new THREE.Vector2(0.77, 0.08), new THREE.Vector2(0.58, 0.11),
+    new THREE.Vector2(0.49, 0.21), new THREE.Vector2(0, 0.21),
+  ], 12));
   const rimPart = new THREE.TorusGeometry(0.8, 0.06, 6, 14);
   rimPart.rotateX(Math.PI / 2);
   rimPart.translate(0, 0.04, 0);
@@ -624,7 +646,6 @@ export class WeaponVisualPool {
   private readonly meteorMarkers = new Map<string, { ring: THREE.Mesh; shadow: THREE.Mesh }>();
   private readonly meteorMarkerPool: Array<{ ring: THREE.Mesh; shadow: THREE.Mesh }> = [];
   private readonly prevProjIds = new Set<string>();
-  private readonly seenIdsScratch = new Set<string>();
 
   // Instanced batches for repeated small bolts & pellets (capacity 128)
   private readonly instCapacity = 128;
@@ -718,15 +739,13 @@ export class WeaponVisualPool {
     dt: number,
     timeSec: number,
     settings: GameSettings,
-    particles: ParticleSystem,
-    ribbons?: PooledRibbonTrails
+    particles: ParticleSystem
   ): void {
     const map = MAPS[snapshot.mapId];
-    const seenIds = this.seenIdsScratch;
-    seenIds.clear();
-    const emitTrails = settings.particles !== 'low' && particles.getBudget() > 150;
+    const seenIds = new Set<string>();
+    const emitTrails = settings.particles !== 'low';
     this.trailAcc += dt;
-    const emitTrailNow = emitTrails && this.trailAcc >= (particles.getBudget() <= 400 ? 0.055 : 0.028);
+    const emitTrailNow = emitTrails && this.trailAcc >= (settings.particles === 'medium' ? 0.05 : 0.025);
     if (emitTrailNow) this.trailAcc = 0;
 
     let pulseCount = 0;
@@ -736,11 +755,11 @@ export class WeaponVisualPool {
       seenIds.add(p.id);
       const isNew = !this.prevProjIds.has(p.id);
 
-      // Pooled muzzle flash once when a new projectile spawns
-      if (isNew && particles.getBudget() > 0) {
+      // Muzzle flash once when a new projectile spawns
+      if (isNew && emitTrails) {
         const def = WEAPONS[p.weaponId];
-        const spd = Math.hypot(p.vx, p.vy, p.vz) || 1;
-        particles.emitMuzzleFlash(p.x, p.y, p.z, p.vx / spd, p.vy / spd, p.vz / spd, def.accentColor);
+        const count = p.weaponId === 'turbo_rocket' || p.weaponId === 'meteor_orb' ? 6 : 3;
+        particles.emitBurst(p.x, p.y, p.z, def.accentColor, count, 7, 0.35);
       }
 
       if (p.weaponId === 'pulse_blaster') {
@@ -839,25 +858,13 @@ export class WeaponVisualPool {
         marker.ring.scale.setScalar(pulse);
       }
 
-      // Pooled quad-strip ribbon trail (disabled cleanly on Low) + per-weapon particle accents
-      if (ribbons?.isEnabled()) {
-        if (p.weaponId === 'turbo_rocket') {
-          ribbons.touch(p.id, p.x, p.y, p.z, '#fb923c', 0.28);
-        } else if (p.weaponId === 'seeker_orb') {
-          ribbons.touch(p.id, p.x, p.y, p.z, '#d946ef', 0.24);
-        } else if (p.weaponId === 'frost_pulse') {
-          ribbons.touch(p.id, p.x, p.y, p.z, '#7dd3fc', 0.24);
-        } else if (p.weaponId === 'meteor_orb') {
-          ribbons.touch(p.id, p.y > 0 ? p.x : p.x, p.y, p.z, '#f97316', 0.44);
-        }
-      }
-
+      // Per-weapon particle trails
       if (emitTrailNow) {
         const yaw = Math.atan2(p.vx, p.vz);
         const sx = Math.sin(yaw);
         const sz = Math.cos(yaw);
         if (p.weaponId === 'turbo_rocket') {
-          particles.emitSmokeTrail(
+          particles.emit(
             p.x - sx * 1.15,
             p.y,
             p.z - sz * 1.15,
@@ -865,7 +872,9 @@ export class WeaponVisualPool {
             0.9,
             -sz * 2 + (Math.random() - 0.5) * 1.4,
             '#e2e8f0',
-            0.52
+            0.46,
+            0.55,
+            -0.8
           );
         } else if (p.weaponId === 'seeker_orb') {
           const spiral = entry.age * 16;
@@ -873,7 +882,7 @@ export class WeaponVisualPool {
           const cz = -Math.sin(yaw);
           const ox = Math.cos(spiral) * 0.36;
           const oy = Math.sin(spiral) * 0.36;
-          particles.emitSmokeTrail(
+          particles.emit(
             p.x - sx * 0.7 + cx * ox,
             p.y + oy,
             p.z - sz * 0.7 + cz * ox,
@@ -881,22 +890,38 @@ export class WeaponVisualPool {
             0.5,
             0,
             '#e879f9',
-            0.4
+            0.34,
+            0.45,
+            0
           );
         } else if (p.weaponId === 'frost_pulse') {
-          particles.emitFreezeShards(p.x - sx * 0.6, p.y, p.z - sz * 0.6, 1);
+          particles.emit(
+            p.x - sx * 0.6 + (Math.random() - 0.5) * 0.4,
+            p.y + (Math.random() - 0.5) * 0.3,
+            p.z - sz * 0.6 + (Math.random() - 0.5) * 0.4,
+            -sx * 1.2,
+            0.3,
+            -sz * 1.2,
+            '#bae6fd',
+            0.42,
+            0.55,
+            0.5
+          );
         } else if (p.weaponId === 'meteor_orb') {
-          particles.emitBoostFlame(
+          particles.emit(
             p.x - sx * 1.2,
             p.y + 0.25,
             p.z - sz * 1.2,
             (Math.random() - 0.5) * 2.5,
             1.4,
             (Math.random() - 0.5) * 2.5,
-            '#fb923c'
+            '#fb923c',
+            0.65,
+            0.5,
+            -1.5
           );
         } else if (p.weaponId === 'bubble_bomb' && Math.random() < 0.45) {
-          particles.emitSmokeTrail(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.28);
+          particles.emit(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, '#fbcfe8', 0.24, 0.4, -1.2);
         }
       }
     }

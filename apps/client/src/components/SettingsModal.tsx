@@ -5,6 +5,7 @@ import {
   buildPresetPatch,
   detectAutoGraphicsTier,
   pickAutoPresetFromSignals,
+  getRenderTier,
   PRESET_DESCRIPTIONS,
   tryRebindKey,
 } from '../utils/settingsHelpers.js';
@@ -33,12 +34,9 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const settings = useGameStore((s) => s.settings);
   const updateSettings = useGameStore((s) => s.updateSettings);
-  const resolvedAutoTier = useGameStore((s) => s.resolvedAutoTier);
-  const setResolvedAutoTier = useGameStore((s) => s.setResolvedAutoTier);
-  const hudRenderDebug = useGameStore((s) => s.hud.renderDebug);
-  const hudFps = useGameStore((s) => s.hud.fps);
   const restoreDefaults = useGameStore((s) => s.restoreDefaultSettings);
   const screen = useGameStore((s) => s.screen);
+  const fps = useGameStore((s) => s.hud.fps);
 
   const sessionMode = useGameStore(s => s.sessionMode);
   const [tab, setTab] = useState<'graphics' | 'controls' | 'audio'>('graphics');
@@ -60,10 +58,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
         deviceMemoryGb: nav.deviceMemory,
         hardwareConcurrency: nav.hardwareConcurrency,
       });
-      setResolvedAutoTier(initialTier);
       updateSettings(buildPresetPatch('auto', initialTier));
       void detectAutoGraphicsTier().then((sampledTier) => {
-        setResolvedAutoTier(sampledTier);
         if (useGameStore.getState().settings.graphicsPreset === 'auto') {
           updateSettings(buildPresetPatch('auto', sampledTier));
         }
@@ -75,6 +71,9 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-md"
       onKeyDown={(e) => {
         if (rebinding) {
@@ -129,19 +128,18 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
               <div>
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300">GRAPHICS QUALITY PRESET</label>
-                  <span className="text-[11px] font-bold text-cyan-300 uppercase">
-                    {settings.graphicsPreset === 'auto'
-                      ? `AUTO TIER: ${resolvedAutoTier}`
-                      : `ACTIVE: ${hudRenderDebug.tier}`}
-                    {screen === 'playing' ? ` · ${hudFps} FPS` : ''}
+                  <span data-testid="graphics-status" className="text-[11px] font-bold text-cyan-300 uppercase tabular-nums">
+                    {settings.graphicsPreset === 'custom' ? 'CUSTOM' : `${settings.graphicsPreset === 'auto' ? 'AUTO: ' : ''}${getRenderTier(settings)}`} · {fps} FPS
                   </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {(['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as GraphicsPreset[]).map((p) => (
+                  {(['low', 'medium', 'high', 'ultra', 'auto', 'custom'] as GraphicsPreset[]).map((p) => (
                     <button
                       key={p}
                       type="button"
                       onClick={() => applyPreset(p)}
+                      aria-pressed={settings.graphicsPreset === p}
+                      title={PRESET_DESCRIPTIONS[p]}
                       className={`rounded-lg py-2 text-xs font-black uppercase ${
                         settings.graphicsPreset === p
                           ? 'bg-cyan-400 text-slate-950'
@@ -152,9 +150,11 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-400">
-                  {PRESET_DESCRIPTIONS[settings.graphicsPreset]}
-                </p>
+                <p className="mt-2 text-xs text-slate-400">{PRESET_DESCRIPTIONS[settings.graphicsPreset]}</p>
+                <button type="button" onClick={() => applyPreset('auto')}
+                  className="mt-2 rounded-lg border border-cyan-400/40 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-400/10">
+                  RESET TO RECOMMENDED
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -164,8 +164,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                   </span>
                   <input
                     type="range"
-                    min="0.6"
-                    max="1.35"
+                    min="0.5"
+                    max="1.5"
                     step="0.05"
                     value={settings.renderScale}
                     onChange={(e) =>
@@ -178,26 +178,20 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                   <span className="text-xs font-bold text-slate-300">Field of View: {settings.fov}°</span>
                   <input
                     type="range"
-                    min="52"
-                    max="85"
+                    min="50"
+                    max="90"
                     step="1"
                     value={settings.fov}
                     onChange={(e) => updateSettings({ fov: Number(e.target.value) })}
                   />
                 </label>
-
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
                   <span className="text-xs font-bold text-slate-300">FPS Limit</span>
-                  <select
-                    aria-label="FPS Limit"
-                    value={settings.fpsLimit}
-                    onChange={(e) =>
-                      updateSettings({ fpsLimit: Number(e.target.value) as 0 | 30 | 60 | 120 })
-                    }
-                    className="rounded-lg bg-slate-950 px-2.5 py-1 text-xs font-bold text-white"
-                  >
-                    <option value={0}>Unlimited (Monitor VSync)</option>
-                    <option value={30}>30 FPS (Battery Saver)</option>
+                  <select aria-label="FPS Limit" value={settings.fpsLimit}
+                    onChange={(e) => updateSettings({ fpsLimit: Number(e.target.value) as 0 | 30 | 60 | 120 })}
+                    className="rounded-lg bg-slate-950 px-2 py-2 text-xs font-bold text-white">
+                    <option value={0}>Display refresh rate</option>
+                    <option value={30}>30 FPS · Battery saver</option>
                     <option value={60}>60 FPS</option>
                     <option value={120}>120 FPS</option>
                   </select>
@@ -264,9 +258,8 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 {(
                   [
                     ['shadows', 'Shadows'],
-                    ['bloom', 'Glow'],
+                    ['bloom', 'Pickup Glow'],
                     ['antialiasing', 'Anti-Aliasing (on reload)'],
-                    ['adaptiveResolution', 'Adaptive Resolution'],
                   ] as const
                 ).map(([key, label]) => (
                   <label
@@ -289,7 +282,6 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     ['cameraShake', 'Camera Shake'],
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
-                    ['renderStatsOverlay', 'Render Stats'],
                     ['showMinimap', 'Show Minimap'],
                     ['networkDebugOverlay', 'Network Debug'],
                   ] as const

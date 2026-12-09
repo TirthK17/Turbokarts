@@ -490,7 +490,6 @@ export class GameSessionController {
       seekerLockWarning: this.isSeekerTargetingLocal(snap),
       pingMs: this.pingMs,
       fps: this.fpsValue,
-      ...(this.renderer ? { renderDebug: this.renderer.getRenderDebugStats() } : {}),
       netDebug: this.netSmoother.getDebugMetrics(),
       hitMarkerTimer: this.hitMarkerTimer,
       damageFlashTimer: this.damageFlashTimer,
@@ -558,12 +557,12 @@ export class GameSessionController {
     this.recordedCurrentMatch = false;
   }
 
-  frame(dt: number, input: SimInput, renderer: ArenaRenderer): MatchSnapshot | null {
+  frame(dt: number, input: SimInput, renderer: ArenaRenderer, elapsedSec = dt): MatchSnapshot | null {
     const store = useGameStore.getState();
-    if (dt > 0) {
-      this.fpsSamples.push(1 / dt);
+    if (elapsedSec > 0) {
+      this.fpsSamples.push(elapsedSec);
       if (this.fpsSamples.length > 24) this.fpsSamples.shift();
-      this.fpsValue = Math.round(this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length);
+      this.fpsValue = Math.round(this.fpsSamples.length / this.fpsSamples.reduce((a, b) => a + b, 0));
     }
 
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
@@ -571,6 +570,11 @@ export class GameSessionController {
 
     const nowSec = performance.now() / 1000;
     if (store.screen !== 'playing') {
+      this.hudSyncAcc += elapsedSec;
+      if (this.hudSyncAcc >= 0.25) {
+        this.hudSyncAcc = 0;
+        store.updateHud({ fps: this.fpsValue });
+      }
       this.sound.updateKartAudio(false, 0, false, false);
       renderer.renderShowcase(
         store.profile.loadout,
@@ -679,7 +683,6 @@ export class GameSessionController {
         store.updateHud({
           netDebug: this.netSmoother.getDebugMetrics(),
           fps: this.fpsValue,
-          renderDebug: renderer.getRenderDebugStats(),
           ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
         });
       }

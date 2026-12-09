@@ -29,8 +29,6 @@ export function GameHud({
 }: Props) {
   const hud = useGameStore((s) => s.hud);
   const showFps = useGameStore((s) => s.settings.showFps);
-  const showRenderStats = useGameStore((s) => s.settings.renderStatsOverlay);
-  const showScaleBadge = useGameStore((s) => s.settings.adaptiveResolution || s.settings.graphicsPreset === 'auto');
   const showNetDebug = useGameStore((s) => s.settings.networkDebugOverlay);
   const controlScheme = useGameStore((s) => s.settings.controlScheme);
   const sessionMode = useGameStore((s) => s.sessionMode);
@@ -76,7 +74,7 @@ export function GameHud({
       {hud.damageFlashTimer > 0 && (
         <div
           className="pointer-events-none fixed inset-0 z-10 border-[12px] border-rose-500/45 transition-opacity"
-          style={{ opacity: reduceMotion ? 0.14 : Math.min(1, hud.damageFlashTimer * 2) }}
+          style={{ opacity: Math.min(1, hud.damageFlashTimer * 2) }}
         />
       )}
       {hud.seekerLockWarning && local?.alive && (
@@ -98,7 +96,7 @@ export function GameHud({
       )}
 
       {/* Top HUD Bar */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap sm:flex-nowrap items-start justify-between gap-1.5 p-2 pt-[max(0.5rem,var(--safe-top))] sm:p-4">
+      <div className="tka-hud-safe tabular-nums pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap sm:flex-nowrap items-start justify-between gap-1.5">
         {/* Top-Left Live Leaderboard */}
         <div className="pointer-events-auto w-36 sm:w-60 rounded-xl border border-cyan-400/25 bg-slate-950/75 p-1.5 sm:p-2.5 backdrop-blur-md shadow-xl">
           <div className="mb-1 flex items-center justify-between text-[9px] sm:text-[10px] font-black tracking-wider text-cyan-300">
@@ -202,20 +200,8 @@ export function GameHud({
           </div>
           <div className="rounded-lg bg-slate-950/65 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-slate-300 backdrop-blur">
             {showFps ? `${hud.fps} FPS` : ''}
-            {showFps && showScaleBadge ? ` · ${Math.round(hud.renderDebug.dynamicScale * 100)}%` : ''}
             {sessionMode === 'online' ? ` · ${hud.pingMs} ms` : ' · OFFLINE'}
           </div>
-          {showRenderStats && (
-            <div
-              data-testid="render-stats-overlay"
-              className="pointer-events-none mt-1 rounded-lg border border-emerald-400/30 bg-slate-950/85 px-2.5 py-1 font-mono text-[10px] leading-tight text-emerald-200 backdrop-blur shadow-lg"
-            >
-              <div>
-                TIER {hud.renderDebug.tier.toUpperCase()} · DC {hud.renderDebug.drawCalls} · TRIS{' '}
-                {hud.renderDebug.triangles} · SCALE {Math.round(hud.renderDebug.dynamicScale * 100)}%
-              </div>
-            </div>
-          )}
           {showNetDebug && (
             <div
               data-testid="network-debug-overlay"
@@ -255,7 +241,7 @@ export function GameHud({
 
       {/* Bottom Info Row: lifted cleanly above virtual pedals when touch controls are active */}
       <div
-        className={`pointer-events-none fixed inset-x-0 z-10 flex items-end justify-between px-3 sm:px-5 ${
+        className={`tka-hud-bottom-safe tabular-nums pointer-events-none fixed inset-x-0 z-10 flex items-end justify-between ${
           touchOverlayActive ? 'bottom-44 sm:bottom-48' : 'bottom-4'
         }`}
       >

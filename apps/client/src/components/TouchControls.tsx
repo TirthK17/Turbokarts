@@ -69,7 +69,7 @@ export function TouchControls({ inputManager }: Props) {
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-[max(1rem,var(--safe-bottom))] sm:px-8">
+    <div className="tka-touch-safe pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between pb-[max(1rem,var(--safe-bottom))]">
       {/* Left Virtual Steering Pad */}
       <div className="pointer-events-auto flex flex-col items-center gap-2">
         <div

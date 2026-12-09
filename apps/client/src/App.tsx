@@ -5,6 +5,7 @@ import { GameHud } from './components/GameHud.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { SoundEngine } from './audio/SoundEngine.js';
 import { InputManager } from './engine/InputManager.js';
+import { FrameClock } from './engine/FrameClock.js';
 import { GameSessionController } from './networking/GameSessionController.js';
 import { ArenaRenderer } from './rendering/ArenaRenderer.js';
 import { buildPresetPatch, detectAutoGraphicsTier } from './utils/settingsHelpers.js';
@@ -81,25 +82,13 @@ export function App() {
     window.addEventListener('keydown', unlockAudio, { once: true });
 
     try {
-      const renderer = new ArenaRenderer(
-        canvas,
-        useGameStore.getState().settings,
-        () => {
-          useGameStore.getState().setErrorModal({
-            title: 'Graphics Context Lost',
-            message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or reload the page.',
-          });
-        },
-        (tier) => {
-          const st = useGameStore.getState();
-          st.setResolvedAutoTier(tier);
-          if (st.settings.graphicsPreset === 'auto') {
-            st.updateSettings(buildPresetPatch('auto', tier));
-          }
-        }
-      );
+      const renderer = new ArenaRenderer(canvas, useGameStore.getState().settings, () => {
+        useGameStore.getState().setErrorModal({
+          title: 'Graphics Context Lost',
+          message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or reload the page.',
+        });
+      });
       rendererRef.current = renderer;
-      useGameStore.getState().setResolvedAutoTier(renderer.getEffectiveProfile().tier);
       controller.attachRenderer(renderer);
     } catch (err) {
       useGameStore.getState().setErrorModal({
@@ -113,8 +102,6 @@ export function App() {
       void detectAutoGraphicsTier().then((tier) => {
         if (!mounted) return;
         const st = useGameStore.getState();
-        st.setResolvedAutoTier(tier);
-        rendererRef.current?.setResolvedAutoTier(tier);
         if (st.settings.graphicsPreset === 'auto') {
           st.updateSettings(buildPresetPatch('auto', tier));
         }
@@ -143,21 +130,30 @@ export function App() {
     }, 8000);
 
     let raf = 0;
-    let lastMs = performance.now();
+    const frameClock = new FrameClock(performance.now());
     let benchActive = false;
+    const handleVisibility = () => {
+      cancelAnimationFrame(raf);
+      frameClock.reset(performance.now());
+      if (!document.hidden) raf = requestAnimationFrame(tick);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
     const tick = (nowMs: number) => {
-      const dt = Math.max(0.001, (nowMs - lastMs) / 1000);
-      lastMs = nowMs;
+      raf = requestAnimationFrame(tick);
+      if (document.hidden || benchActive) {
+        frameClock.reset(nowMs);
+        return;
+      }
 
       const renderer = rendererRef.current;
       const state = useGameStore.getState();
       inputManager.setGameplayActive(state.screen === 'playing' && !state.settingsOpen);
 
-      if (renderer && !benchActive) {
+      const elapsedSec = frameClock.next(nowMs, state.settings.fpsLimit);
+      if (renderer && elapsedSec !== null) {
         const input = inputManager.sample();
-        controller.frame(dt, input, renderer);
+        controller.frame(Math.min(0.05, elapsedSec), input, renderer, elapsedSec);
       }
-      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
 
@@ -167,6 +163,9 @@ export function App() {
         const s = useGameStore.getState();
         return {
           screen: s.screen,
+          settings: s.settings,
+          fps: s.hud.fps,
+          graphics: rendererRef.current?.getDiagnostics(),
           sessionMode: s.sessionMode,
           phase: s.hud.phase,
           localId: s.hud.localId,
@@ -180,7 +179,7 @@ export function App() {
           boxesCount: s.latestSnapshot?.boxes.length ?? 0,
         };
       },
-      bench20x120: async (frameCount = 60, preset?: 'low' | 'medium' | 'high' | 'ultra') => {
+      bench20x120: async (frameCount = 60, preset?: 'low' | 'medium' | 'high') => {
         const renderer = rendererRef.current;
         if (!renderer) throw new Error('Renderer unavailable');
         benchActive = true;
@@ -189,7 +188,13 @@ export function App() {
           if (preset) {
             renderer.applySettings({
               ...prevSettings,
-              ...buildPresetPatch(preset),
+              graphicsPreset: preset,
+              shadows: preset !== 'low',
+              bloom: preset === 'high',
+              particles: preset,
+              waterQuality: preset === 'high' ? 'high' : 'low',
+              environmentDetail: preset,
+              renderScale: preset === 'low' ? 0.85 : 1.0,
             });
           }
           const benchSim = new ArenaSimulation({
@@ -249,7 +254,6 @@ export function App() {
             if (f >= 5) wallDeltasMs.push(afterWall - prevWall);
             prevWall = afterWall;
           }
-          const benchStats = renderer.getRenderDebugStats();
           renderer.applySettings(prevSettings);
           const sorted = [...frameTimesMs].sort((a, b) => a - b);
           const avgMs = frameTimesMs.reduce((a, b) => a + b, 0) / frameTimesMs.length;
@@ -262,8 +266,14 @@ export function App() {
             avgWallMs: Number(avgWall.toFixed(2)),
             wallFps: Number((1000 / Math.max(0.1, avgWall)).toFixed(1)),
             approxRenderFps: Number((1000 / Math.max(0.1, avgMs)).toFixed(1)),
-            renderStats: benchStats,
-            glRenderer: benchStats.glRenderer,
+            glRenderer: (() => {
+              try {
+                const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+                return gl ? String(gl.getParameter(gl.RENDERER)) : 'unknown';
+              } catch {
+                return 'unknown';
+              }
+            })(),
           };
         } finally {
           benchActive = false;
@@ -274,6 +284,7 @@ export function App() {
     return () => {
       mounted = false;
       cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', handleVisibility);
       clearInterval(statusPoll);
       window.removeEventListener('pointerdown', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
@@ -300,7 +311,7 @@ export function App() {
   };
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-[#070d1d]">
+    <div data-reduced-motion={settings.reducedMotion} className="relative h-dvh w-screen overflow-hidden bg-[#070d1d]">
       {/* Full-bleed 3D WebGL Canvas */}
       <canvas
         ref={canvasRef}
