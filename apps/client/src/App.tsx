@@ -135,6 +135,7 @@ export function App() {
     const handleVisibility = () => {
       cancelAnimationFrame(raf);
       frameClock.reset(performance.now());
+      rendererRef.current?.onVisibilityChange(document.hidden);
       if (!document.hidden) raf = requestAnimationFrame(tick);
     };
     document.addEventListener('visibilitychange', handleVisibility);

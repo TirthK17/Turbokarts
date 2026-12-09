@@ -103,6 +103,7 @@ async function main() {
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'e2e_settings.png') });
     await settingsDialog.getByRole('checkbox', { name: 'Reduced Motion', exact: true }).uncheck();
     await settingsDialog.getByRole('combobox', { name: 'FPS Limit' }).selectOption('0');
+    await settingsDialog.getByRole('checkbox', { name: 'Show Render Stats', exact: true }).check();
     await settingsDialog.getByRole('button', { name: 'DONE', exact: true }).click();
 
     // Open Practice modal & start offline match
@@ -140,6 +141,10 @@ async function main() {
     }
 
     // Open & close settings modal via Esc
+    const renderStatsText = await page.getByTestId('render-stats-overlay').innerText();
+    if (!/\d+%\s+·\s+\d+\s+DC/.test(renderStatsText)) {
+      throw new Error(`Expected scale & draw calls in render stats overlay, got: ${renderStatsText}`);
+    }
     await page.keyboard.press('Escape');
     await page.waitForSelector('text=SETTINGS', { timeout: 5000 });
     const pausedClock = await page.evaluate(() => (window as any).TurboKartsDebug.snapshot().timeRemainingSec);

@@ -504,6 +504,7 @@ export class GameSessionController {
       mapId: snap.mapId,
       botDifficulty: snap.botDifficulty,
       ...(force && banner ? { bannerText: banner } : {}),
+      ...(this.renderer ? { renderStats: this.renderer.getRenderStats() } : {}),
     });
   }
 
@@ -573,7 +574,7 @@ export class GameSessionController {
       this.hudSyncAcc += elapsedSec;
       if (this.hudSyncAcc >= 0.25) {
         this.hudSyncAcc = 0;
-        store.updateHud({ fps: this.fpsValue });
+        store.updateHud({ fps: this.fpsValue, renderStats: renderer.getRenderStats() });
       }
       this.sound.updateKartAudio(false, 0, false, false);
       renderer.renderShowcase(
@@ -625,7 +626,7 @@ export class GameSessionController {
       if (!pauseOffline && snap.phase === 'active') {
         this.sound.updateWeaponTravelAudio(snap, local, dt);
       }
-      renderer.renderMatch(snap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
+      renderer.renderMatch(snap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1, elapsedSec * 1000);
       return snap;
     }
 
@@ -683,6 +684,7 @@ export class GameSessionController {
         store.updateHud({
           netDebug: this.netSmoother.getDebugMetrics(),
           fps: this.fpsValue,
+          renderStats: renderer.getRenderStats(),
           ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
         });
       }
@@ -697,7 +699,7 @@ export class GameSessionController {
         if (renderSnap.phase === 'active') {
           this.sound.updateWeaponTravelAudio(renderSnap, local, dt);
         }
-        renderer.renderMatch(renderSnap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1);
+        renderer.renderMatch(renderSnap, this.localId, store.cameraMode, nowSec, dt, input.throttle < -0.1, elapsedSec * 1000);
       }
       return renderSnap;
     }

@@ -46,6 +46,12 @@ export interface HudState {
   bannerColor: string;
   pingMs: number;
   fps: number;
+  renderStats: {
+    scale: number;
+    drawCalls: number;
+    triangles: number;
+    pixelRatio: number;
+  };
   netDebug: {
     pingMs: number;
     jitterMs: number;
@@ -197,6 +203,12 @@ const INITIAL_HUD: HudState = {
   bannerColor: '#22d3ee',
   pingMs: 0,
   fps: 60,
+  renderStats: {
+    scale: 1,
+    drawCalls: 0,
+    triangles: 0,
+    pixelRatio: 1,
+  },
   netDebug: {
     pingMs: 0,
     jitterMs: 0,

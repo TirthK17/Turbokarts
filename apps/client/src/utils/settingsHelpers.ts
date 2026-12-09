@@ -93,10 +93,11 @@ export function getRenderTier(settings: GameSettings): ResolvedQualityTier | 'ul
   return preset === 'auto' || preset === 'custom' ? settings.environmentDetail : preset;
 }
 
-export function getRenderPixelRatio(settings: GameSettings, devicePixelRatio: number): number {
+export function getRenderPixelRatio(settings: GameSettings, devicePixelRatio: number, adaptiveScale = 1): number {
   const tier = getRenderTier(settings);
   const cap = tier === 'low' ? 0.85 : tier === 'medium' ? 1.15 : 1.5;
-  return Math.min(devicePixelRatio || 1, cap) * Math.max(0.5, Math.min(1.5, settings.renderScale));
+  const clampedAdaptive = Math.max(0.6, Math.min(1, adaptiveScale));
+  return Math.min(devicePixelRatio || 1, cap) * Math.max(0.5, Math.min(1.5, settings.renderScale)) * clampedAdaptive;
 }
 
 export function pickAutoPresetFromSignals(signals: DeviceGraphicsSignals): ResolvedQualityTier {
@@ -139,6 +140,7 @@ export function buildPresetPatch(
       environmentDetail: 'low',
       antialiasing: false,
       renderScale: 0.85,
+      adaptiveResolution: preset === 'auto',
     };
   }
   if (effective === 'medium') {
@@ -151,6 +153,7 @@ export function buildPresetPatch(
       environmentDetail: 'medium',
       antialiasing: true,
       renderScale: 1.0,
+      adaptiveResolution: preset === 'auto',
     };
   }
   return {
@@ -162,6 +165,7 @@ export function buildPresetPatch(
     environmentDetail: 'high',
     antialiasing: true,
     renderScale: preset === 'ultra' ? 1.25 : 1.0,
+    adaptiveResolution: preset === 'auto',
   };
 }
 

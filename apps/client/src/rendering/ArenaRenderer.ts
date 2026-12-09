@@ -16,6 +16,7 @@ import type { CameraMode } from '../stores/gameStore.js';
 import { buildKartVisualRig, disposeKartVisualRig, updateKartVisualRig, type KartVisualRig } from './KartMeshFactory.js';
 import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './MapMeshBuilder.js';
 import { ParticleSystem } from './ParticleSystem.js';
+import { AdaptiveResolution } from './AdaptiveResolution.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
 import { WeaponVisualPool } from './WeaponVisuals.js';
@@ -57,9 +58,17 @@ export class ArenaRenderer {
   private readonly sharedRingGeo = new THREE.RingGeometry(0.8, 1.25, 32);
   private readonly sharedArcGeo = new THREE.TorusGeometry(1.05, 0.045, 5, 14);
   private readonly sharedScorchGeo = new THREE.CircleGeometry(1.0, 20);
+  private readonly adaptiveRes = new AdaptiveResolution();
+  private readonly seenKarts = new Set<string>();
+  private readonly tmpDesiredLook = new THREE.Vector3();
+  private readonly tmpDesiredEye = new THREE.Vector3();
   private shockRings: ShockRingVisual[] = [];
   private scorches: GroundScorch[] = [];
   private mysteryBoxTex: THREE.CanvasTexture;
+  private lastAppliedPixelRatio = -1;
+  private lastViewportW = 0;
+  private lastViewportH = 0;
+  private lastDevicePixelRatio = 1;
 
   private showroom = buildShowroom();
   private showcaseKart: KartVisualRig | null = null;
@@ -138,11 +147,53 @@ export class ArenaRenderer {
     this.applySettings(settings);
   }
 
+  private isAdaptiveActive(): boolean {
+    return this.settings.graphicsPreset === 'auto' || this.settings.adaptiveResolution;
+  }
+
+  onVisibilityChange(hidden: boolean): void {
+    if (hidden) this.adaptiveRes.suspend();
+    else this.adaptiveRes.suspend();
+  }
+
+  private applyEffectivePixelRatio(): void {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const scale = this.isAdaptiveActive() ? this.adaptiveRes.scale : 1;
+    const nextPr = getRenderPixelRatio(this.settings, dpr, scale);
+    if (Math.abs(nextPr - this.lastAppliedPixelRatio) > 0.005) {
+      this.lastAppliedPixelRatio = nextPr;
+      this.renderer.setPixelRatio(nextPr);
+    }
+  }
+
   applySettings(settings: GameSettings): void {
-    const rebuildMap = this.settings.environmentDetail !== settings.environmentDetail;
+    const prev = this.settings;
+    const rebuildMap = prev.environmentDetail !== settings.environmentDetail;
+    const prevAdaptive = this.isAdaptiveActive();
+    const presetChanged = prev.graphicsPreset !== settings.graphicsPreset;
+    const visualChanged =
+      presetChanged ||
+      prev.renderScale !== settings.renderScale ||
+      prev.adaptiveResolution !== settings.adaptiveResolution ||
+      prev.fov !== settings.fov ||
+      prev.shadows !== settings.shadows ||
+      prev.bloom !== settings.bloom ||
+      prev.particles !== settings.particles ||
+      prev.waterQuality !== settings.waterQuality ||
+      prev.environmentDetail !== settings.environmentDetail ||
+      prev.reducedMotion !== settings.reducedMotion;
     this.settings = settings;
-    this.lastShowcaseKey = '';
-    this.renderer.setPixelRatio(getRenderPixelRatio(settings, window.devicePixelRatio));
+    const nextAdaptive = this.isAdaptiveActive();
+    if (!nextAdaptive) {
+      this.adaptiveRes.reset();
+    } else if (!prevAdaptive || presetChanged) {
+      this.adaptiveRes.suspend();
+    }
+    if (visualChanged) {
+      this.lastShowcaseKey = '';
+    }
+    this.applyEffectivePixelRatio();
+    this.resizeIfNeeded();
     this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
     if (rebuildMap && this.currentMapId) {
@@ -156,6 +207,7 @@ export class ArenaRenderer {
 
   loadMap(mapId: MapId): void {
     if (this.currentMapId === mapId && this.builtMap) return;
+    this.adaptiveRes.suspend();
     if (this.builtMap) {
       this.scene.remove(this.builtMap.group);
       this.builtMap.dispose();
@@ -278,13 +330,29 @@ export class ArenaRenderer {
     this.showcaseAngle += deltaRad;
   }
 
+  getRenderStats() {
+    return {
+      scale: this.isAdaptiveActive() ? this.adaptiveRes.scale : 1,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      pixelRatio: this.renderer.getPixelRatio(),
+    };
+  }
+
   getDiagnostics() {
     return {
       tier: getRenderTier(this.settings),
       pixelRatio: this.renderer.getPixelRatio(),
+      adaptiveScale: this.isAdaptiveActive() ? this.adaptiveRes.scale : 1,
+      adaptiveOverloaded: this.isAdaptiveActive() ? this.adaptiveRes.overloadedAtFloor : false,
       renderedFrames: this.renderedFrames,
       cameraFov: this.camera.fov,
       showcaseWheelRotation: this.showcaseKart?.wheels[0]?.rotation.x ?? 0,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      programs: this.renderer.info.programs?.length ?? 0,
     };
   }
 
@@ -355,9 +423,16 @@ export class ArenaRenderer {
     cameraMode: CameraMode,
     timeSec: number,
     dt: number,
-    braking: boolean
+    braking: boolean,
+    frameTimeMs?: number
   ): void {
     this.lastShowcaseKey = '';
+    if (typeof frameTimeMs === 'number' && this.isAdaptiveActive()) {
+      const budgetMs = this.settings.fpsLimit > 0 ? 1000 / this.settings.fpsLimit : 1000 / 60;
+      const hidden = typeof document !== 'undefined' ? document.hidden : false;
+      this.adaptiveRes.update(frameTimeMs, budgetMs, hidden);
+      this.applyEffectivePixelRatio();
+    }
     this.resizeIfNeeded();
     if (this.showroom.visible) {
       this.showroom.visible = false;
@@ -395,10 +470,10 @@ export class ArenaRenderer {
     this.boxCubes.instanceMatrix.needsUpdate = this.boxRings.instanceMatrix.needsUpdate = true;
 
     // 2. Sync Kart Rigs
-    const seenKarts = new Set<string>();
+    this.seenKarts.clear();
     let localKartSnap = null;
     for (const ks of snapshot.karts) {
-      seenKarts.add(ks.id);
+      this.seenKarts.add(ks.id);
       if (ks.id === localId) localKartSnap = ks;
       let rig = this.kartRigs.get(ks.id);
       const lKey = JSON.stringify(ks.loadout) + '|' + ks.name;
@@ -456,7 +531,7 @@ export class ArenaRenderer {
       }
     }
     for (const [kid, rig] of this.kartRigs.entries()) {
-      if (!seenKarts.has(kid)) {
+      if (!this.seenKarts.has(kid)) {
         this.scene.remove(rig.root);
         disposeKartVisualRig(rig);
         this.kartRigs.delete(kid);
@@ -523,15 +598,15 @@ export class ArenaRenderer {
     }
 
     const lookAhead = mode === 'hood' ? 14 : 4.5 + k.speed * 0.14;
-    const desiredLook = new THREE.Vector3(k.x + s * lookAhead, k.y + 1.35, k.z + c * lookAhead);
-    const desiredEye = new THREE.Vector3(clampedX, desiredY, clampedZ);
+    this.tmpDesiredLook.set(k.x + s * lookAhead, k.y + 1.35, k.z + c * lookAhead);
+    this.tmpDesiredEye.set(clampedX, desiredY, clampedZ);
 
     const smooth = this.settings.cameraSmoothing;
     const posRate = 1 - Math.exp(-8.5 * smooth * dt);
     const lookRate = 1 - Math.exp(-12 * smooth * dt);
 
-    this.cameraEye.lerp(desiredEye, posRate);
-    this.cameraTarget.lerp(desiredLook, lookRate);
+    this.cameraEye.lerp(this.tmpDesiredEye, posRate);
+    this.cameraTarget.lerp(this.tmpDesiredLook, lookRate);
 
     let shakeX = 0;
     let shakeY = 0;
@@ -602,6 +677,14 @@ export class ArenaRenderer {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (w === 0 || h === 0) return;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    if (dpr !== this.lastDevicePixelRatio || w !== this.lastViewportW || h !== this.lastViewportH) {
+      if (this.lastViewportW > 0) this.adaptiveRes.suspend();
+      this.lastViewportW = w;
+      this.lastViewportH = h;
+      this.lastDevicePixelRatio = dpr;
+      this.applyEffectivePixelRatio();
+    }
     const pr = this.renderer.getPixelRatio();
     if (Math.abs(canvas.width - Math.round(w * pr)) > 1 || Math.abs(canvas.height - Math.round(h * pr)) > 1) {
       this.renderer.setSize(w, h, false);

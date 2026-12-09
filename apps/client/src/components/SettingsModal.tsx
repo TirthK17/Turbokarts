@@ -260,6 +260,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     ['shadows', 'Shadows'],
                     ['bloom', 'Pickup Glow'],
                     ['antialiasing', 'Anti-Aliasing (on reload)'],
+                    ['adaptiveResolution', 'Adaptive Resolution'],
                   ] as const
                 ).map(([key, label]) => (
                   <label
@@ -282,6 +283,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     ['cameraShake', 'Camera Shake'],
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
+                    ['showRenderStats', 'Show Render Stats'],
                     ['showMinimap', 'Show Minimap'],
                     ['networkDebugOverlay', 'Network Debug'],
                   ] as const

@@ -29,6 +29,7 @@ export function GameHud({
 }: Props) {
   const hud = useGameStore((s) => s.hud);
   const showFps = useGameStore((s) => s.settings.showFps);
+  const showRenderStats = useGameStore((s) => s.settings.showRenderStats);
   const showNetDebug = useGameStore((s) => s.settings.networkDebugOverlay);
   const controlScheme = useGameStore((s) => s.settings.controlScheme);
   const sessionMode = useGameStore((s) => s.sessionMode);
@@ -200,7 +201,14 @@ export function GameHud({
           </div>
           <div className="rounded-lg bg-slate-950/65 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-slate-300 backdrop-blur">
             {showFps ? `${hud.fps} FPS` : ''}
-            {sessionMode === 'online' ? ` · ${hud.pingMs} ms` : ' · OFFLINE'}
+            {showRenderStats ? (
+              <span data-testid="render-stats-overlay">
+                {`${showFps ? ' · ' : ''}${Math.round(hud.renderStats.scale * 100)}% · ${hud.renderStats.drawCalls} DC`}
+              </span>
+            ) : null}
+            {sessionMode === 'online'
+              ? `${showFps || showRenderStats ? ' · ' : ''}${hud.pingMs} ms`
+              : `${showFps || showRenderStats ? ' · ' : ''}OFFLINE`}
           </div>
           {showNetDebug && (
             <div

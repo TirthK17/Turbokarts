@@ -29,10 +29,19 @@ export function migrateSettings(raw: unknown): GameSettings {
   const fpsLimit: 0 | 30 | 60 | 120 =
     rawFps === 30 || rawFps === 60 || rawFps === 120 || rawFps === 0 ? rawFps : DEFAULT_SETTINGS.fpsLimit;
 
+  const graphicsPreset = pickEnum(parsed.graphicsPreset, ['low', 'medium', 'high', 'ultra', 'auto', 'custom'], DEFAULT_SETTINGS.graphicsPreset);
+  const adaptiveResolution =
+    typeof parsed.adaptiveResolution === 'boolean'
+      ? parsed.adaptiveResolution
+      : graphicsPreset === 'auto'
+        ? DEFAULT_SETTINGS.adaptiveResolution
+        : false;
+
   return {
     ...DEFAULT_SETTINGS,
-    graphicsPreset: pickEnum(parsed.graphicsPreset, ['low', 'medium', 'high', 'ultra', 'auto', 'custom'], DEFAULT_SETTINGS.graphicsPreset),
+    graphicsPreset,
     renderScale: clampNum(parsed.renderScale, DEFAULT_SETTINGS.renderScale, 0.5, 1.5),
+    adaptiveResolution,
     fpsLimit,
     fov: clampNum(parsed.fov, DEFAULT_SETTINGS.fov, 50, 90),
     shadows: typeof parsed.shadows === 'boolean' ? parsed.shadows : DEFAULT_SETTINGS.shadows,
@@ -59,6 +68,7 @@ export function migrateSettings(raw: unknown): GameSettings {
     uiVolume: clampNum(parsed.uiVolume, DEFAULT_SETTINGS.uiVolume, 0, 1),
     muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
     showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : DEFAULT_SETTINGS.showFps,
+    showRenderStats: typeof parsed.showRenderStats === 'boolean' ? parsed.showRenderStats : DEFAULT_SETTINGS.showRenderStats,
     showMinimap: typeof parsed.showMinimap === 'boolean' ? parsed.showMinimap : DEFAULT_SETTINGS.showMinimap,
     networkDebugOverlay: typeof parsed.networkDebugOverlay === 'boolean' ? parsed.networkDebugOverlay : DEFAULT_SETTINGS.networkDebugOverlay,
   };
