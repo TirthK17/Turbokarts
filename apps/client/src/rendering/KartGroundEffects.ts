@@ -39,7 +39,13 @@ export class KartGroundEffects {
     }
   }
 
-  update(snapshot: MatchSnapshot, map: MapDefinition, dt: number, trailsEnabled: boolean): void {
+  update(
+    snapshot: MatchSnapshot,
+    map: MapDefinition,
+    dt: number,
+    trailsEnabled: boolean,
+    directionalShadowFocus: { x: number; z: number; halfExtent: number } | null = null
+  ): void {
     if (this.mapId !== map.id || snapshot.phase === 'countdown') {
       this.mapId = map.id;
       for (const mark of this.marks) mark.age = 5;
@@ -51,14 +57,20 @@ export class KartGroundEffects {
     for (const kart of snapshot.karts) {
       if (!kart.alive) continue;
       const ground = sampleGroundHeight(map, kart.x, kart.y, kart.z);
-      const altitude = Math.max(0, kart.y - ground.height);
-      const t = this.transform;
-      t.position.set(kart.x, ground.height + 0.025, kart.z);
-      t.rotation.set(-Math.PI / 2, 0, -kart.yaw);
-      const scale = Math.max(0.45, 1 - altitude * 0.08);
-      t.scale.set(3.5 * scale, 4.1 * scale, 1);
-      t.updateMatrix();
-      this.shadows.setMatrixAt(count++, t.matrix);
+      const insideDirectional =
+        directionalShadowFocus !== null &&
+        Math.abs(kart.x - directionalShadowFocus.x) <= directionalShadowFocus.halfExtent - 3 &&
+        Math.abs(kart.z - directionalShadowFocus.z) <= directionalShadowFocus.halfExtent - 3;
+      if (!insideDirectional) {
+        const altitude = Math.max(0, kart.y - ground.height);
+        const t = this.transform;
+        t.position.set(kart.x, ground.height + 0.025, kart.z);
+        t.rotation.set(-Math.PI / 2, 0, -kart.yaw);
+        const scale = Math.max(0.45, 1 - altitude * 0.08);
+        t.scale.set(3.5 * scale, 4.1 * scale, 1);
+        t.updateMatrix();
+        this.shadows.setMatrixAt(count++, t.matrix);
+      }
       if (stamp && trailsEnabled && kart.grounded && kart.drifting && kart.speed > 7 && !ground.surface) {
         for (const side of [-1, 1]) {
           const mark = this.marks[this.cursor++ % this.marks.length]!;
@@ -72,7 +84,8 @@ export class KartGroundEffects {
       }
     }
     this.shadows.count = count;
-    this.shadows.instanceMatrix.needsUpdate = true;
+    this.shadows.visible = count > 0;
+    if (count > 0) this.shadows.instanceMatrix.needsUpdate = true;
     let visible = 0;
     for (const mark of this.marks) {
       mark.age += dt;
@@ -85,7 +98,8 @@ export class KartGroundEffects {
       this.trails.setMatrixAt(visible++, t.matrix);
     }
     this.trails.count = visible;
-    this.trails.instanceMatrix.needsUpdate = true;
+    this.trails.visible = visible > 0;
+    if (visible > 0) this.trails.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {

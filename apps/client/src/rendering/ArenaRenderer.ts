@@ -23,6 +23,52 @@ import { KartGroundEffects } from './KartGroundEffects.js';
 import { WeaponVisualPool } from './WeaponVisuals.js';
 import { getRenderPixelRatio, getRenderTier } from '../utils/settingsHelpers.js';
 
+const SHADOW_HALF_EXTENT = 28; // 56m x 56m tight frustum around focus kart
+const SUN_OFFSET = new THREE.Vector3(45, 72, 35);
+const SHADOW_Z_AXIS = SUN_OFFSET.clone().normalize();
+const SHADOW_X_AXIS = new THREE.Vector3(0, 1, 0).cross(SHADOW_Z_AXIS).normalize();
+const SHADOW_Y_AXIS = new THREE.Vector3().crossVectors(SHADOW_Z_AXIS, SHADOW_X_AXIS);
+const SHADOW_FOCUS_TMP = new THREE.Vector3();
+
+/** Snaps shadow frustum center to texel grid steps in light space to prevent shadow shimmer. */
+export function computeTexelSnappedShadowTarget(
+  focusX: number,
+  focusZ: number,
+  frustumHalfExtent: number,
+  shadowMapSize: number,
+  outTarget: THREE.Vector3
+): THREE.Vector3 {
+  const safeSize = Math.max(1, shadowMapSize);
+  const worldUnitsPerTexel = (frustumHalfExtent * 2) / safeSize;
+  SHADOW_FOCUS_TMP.set(focusX, 0, focusZ);
+  const px = SHADOW_FOCUS_TMP.dot(SHADOW_X_AXIS);
+  const py = SHADOW_FOCUS_TMP.dot(SHADOW_Y_AXIS);
+  const snappedX = Math.round(px / worldUnitsPerTexel) * worldUnitsPerTexel;
+  const snappedY = Math.round(py / worldUnitsPerTexel) * worldUnitsPerTexel;
+  outTarget
+    .set(0, 0, 0)
+    .addScaledVector(SHADOW_X_AXIS, snappedX)
+    .addScaledVector(SHADOW_Y_AXIS, snappedY);
+  return outTarget;
+}
+
+function sameLoadoutFields(a: KartLoadout | null, b: KartLoadout): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  return (
+    a.driver === b.driver &&
+    a.chassis === b.chassis &&
+    a.wheels === b.wheels &&
+    a.decal === b.decal &&
+    a.accessory === b.accessory &&
+    a.exhaust === b.exhaust &&
+    a.bodyColor === b.bodyColor &&
+    a.accentColor === b.accentColor &&
+    a.helmet === b.helmet &&
+    a.victoryPose === b.victoryPose
+  );
+}
+
 interface ShockRingVisual {
   group: THREE.Group;
   ringMat: THREE.MeshBasicMaterial;
@@ -68,6 +114,9 @@ export class ArenaRenderer {
   private mysteryBoxTex: THREE.CanvasTexture;
   private glowPass: GlowPass | null = null;
   private glowDisabledByPerf = false;
+  private currentShadowMapSize = 1024;
+  private readonly shadowFocus = { x: 0, z: 0, halfExtent: SHADOW_HALF_EXTENT };
+  private readonly snappedShadowTarget = new THREE.Vector3();
   private lastFrameDrawCalls = 0;
   private lastFrameTriangles = 0;
   private lastAppliedPixelRatio = -1;
@@ -105,7 +154,7 @@ export class ArenaRenderer {
     }
 
     this.renderer.shadowMap.enabled = settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
@@ -117,19 +166,19 @@ export class ArenaRenderer {
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff7ed', 2.5);
-    this.sunLight.position.set(45, 72, 35);
+    this.sunLight.position.copy(SUN_OFFSET);
     this.sunLight.castShadow = settings.shadows;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.normalBias = 0.035;
-    this.sunLight.shadow.bias = -0.00015;
-    this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 210;
-    const d = 78;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.mapSize.set(this.currentShadowMapSize, this.currentShadowMapSize);
+    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.0002;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 190;
+    this.sunLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
+    this.sunLight.shadow.camera.right = SHADOW_HALF_EXTENT;
+    this.sunLight.shadow.camera.top = SHADOW_HALF_EXTENT;
+    this.sunLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
     this.scene.add(this.groundEffects.group);
 
     this.particles = new ParticleSystem(this.scene);
@@ -224,7 +273,10 @@ export class ArenaRenderer {
 
   applySettings(settings: GameSettings): void {
     const prev = this.settings;
-    const rebuildMap = prev.environmentDetail !== settings.environmentDetail;
+    const rebuildMap =
+      prev.environmentDetail !== settings.environmentDetail ||
+      (prev.graphicsPreset !== settings.graphicsPreset &&
+        (getRenderTier(prev) === 'high' || getRenderTier(settings) === 'high'));
     const prevAdaptive = this.isAdaptiveActive();
     const presetChanged = prev.graphicsPreset !== settings.graphicsPreset;
     const visualChanged =
@@ -239,6 +291,7 @@ export class ArenaRenderer {
       prev.environmentDetail !== settings.environmentDetail ||
       prev.reducedMotion !== settings.reducedMotion;
     this.settings = settings;
+    const tier = getRenderTier(settings);
     const nextAdaptive = this.isAdaptiveActive();
     if (!nextAdaptive) {
       this.adaptiveRes.reset();
@@ -252,14 +305,22 @@ export class ArenaRenderer {
       this.lastShowcaseKey = '';
     }
     this.particles.setQuality(
-      settings.graphicsPreset === 'custom' ? settings.particles : getRenderTier(settings),
+      settings.graphicsPreset === 'custom' ? settings.particles : tier,
       settings.reducedMotion
     );
     this.applyEffectivePixelRatio();
     this.resizeIfNeeded();
     this.syncGlowPass();
-    this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
+    this.renderer.shadowMap.enabled = settings.shadows && tier !== 'low';
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
+    const desiredShadowSize = tier === 'high' || tier === 'ultra' ? 2048 : 1024;
+    if (desiredShadowSize !== this.currentShadowMapSize) {
+      this.currentShadowMapSize = desiredShadowSize;
+      this.sunLight.shadow.mapSize.set(desiredShadowSize, desiredShadowSize);
+      this.sunLight.shadow.dispose();
+      this.sunLight.shadow.map = null;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
     if (rebuildMap && this.currentMapId) {
       const mapId = this.currentMapId;
       this.currentMapId = null;
@@ -280,11 +341,15 @@ export class ArenaRenderer {
 
     const map = MAPS[mapId];
     this.currentMapId = mapId;
-    this.scene.fog = new THREE.Fog(map.fogColor, 95, 270);
+    this.scene.fog = new THREE.Fog(map.skyHorizon, 95, 270);
+    this.scene.background = new THREE.Color(map.skyHorizon);
     this.sunLight.color.set(map.sunColor);
     this.hemiLight.color.set(map.ambientColor);
 
-    this.builtMap = buildMapGroup(map, this.settings.environmentDetail);
+    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy?.() ?? 4);
+    const tier = getRenderTier(this.settings);
+    const detail = tier === 'ultra' ? 'high' : tier === 'low' ? 'low' : this.settings.environmentDetail;
+    this.builtMap = buildMapGroup(map, detail, maxAniso);
     this.scene.add(this.builtMap.group);
 
 
@@ -454,6 +519,7 @@ export class ArenaRenderer {
     this.showroom.visible = true;
     this.groundEffects.group.visible = false;
     this.scene.fog = null;
+    (this.scene.background as THREE.Color).set('#162940');
     this.sunLight.color.set('#ffead0');
     this.hemiLight.color.set('#def2ff');
 
@@ -462,13 +528,18 @@ export class ArenaRenderer {
     this.boxCubes.visible = this.boxRings.visible = false;
     this.weaponVisuals.hideAll();
 
-    if (!this.showcaseKart || this.showcaseKart.loadoutKey !== key) {
+    const cheapKartMats = getRenderTier(this.settings) !== 'high';
+    if (
+      !this.showcaseKart ||
+      !sameLoadoutFields(this.showcaseKart.loadoutRef, loadout) ||
+      this.showcaseKart.nameRef !== playerName ||
+      this.showcaseKart.cheapRef !== cheapKartMats
+    ) {
       if (this.showcaseKart) {
         this.scene.remove(this.showcaseKart.root);
         disposeKartVisualRig(this.showcaseKart);
       }
-      this.showcaseKart = buildKartVisualRig(loadout, playerName, true);
-      this.showcaseKart.loadoutKey = key;
+      this.showcaseKart = buildKartVisualRig(loadout, playerName, true, cheapKartMats);
       this.scene.add(this.showcaseKart.root);
     }
 
@@ -477,6 +548,9 @@ export class ArenaRenderer {
     const focalX = this.camera.aspect > 1.1 ? 2.1 : 0.2;
     this.showcaseKart.root.position.set(focalX, 4.25, 4.5);
     this.showroom.position.copy(this.showcaseKart.root.position);
+    this.sunLight.target.position.set(focalX, 4.25, 4.5);
+    this.sunLight.position.set(focalX + SUN_OFFSET.x, SUN_OFFSET.y, 4.5 + SUN_OFFSET.z);
+    this.sunLight.target.updateMatrixWorld();
     this.showcaseKart.root.rotation.set(0, this.showcaseAngle + (isGarage || still ? 0.3 : Math.sin(timeSec * 0.27) * 0.45), 0);
     if (!still) for (const w of this.showcaseKart.wheels) w.rotation.x += dt * 3.5;
     this.camera.fov = this.settings.fov;
@@ -512,14 +586,42 @@ export class ArenaRenderer {
       if (this.builtMap) {
         this.builtMap.group.visible = true;
         const map = MAPS[snapshot.mapId];
-        this.scene.fog = new THREE.Fog(map.fogColor, 95, 270);
+        this.scene.fog = new THREE.Fog(map.skyHorizon, 95, 270);
+        (this.scene.background as THREE.Color).set(map.skyHorizon);
         this.sunLight.color.set(map.sunColor);
         this.hemiLight.color.set(map.ambientColor);
       }
     }
     this.loadMap(snapshot.mapId);
+    let focusKart = snapshot.karts[0] ?? null;
+    for (const ks of snapshot.karts) {
+      if (ks.id === localId) {
+        focusKart = ks;
+        break;
+      }
+    }
+    if (focusKart && this.sunLight.castShadow) {
+      computeTexelSnappedShadowTarget(
+        focusKart.x,
+        focusKart.z,
+        SHADOW_HALF_EXTENT,
+        this.currentShadowMapSize,
+        this.snappedShadowTarget
+      );
+      this.sunLight.target.position.copy(this.snappedShadowTarget);
+      this.sunLight.position.copy(this.snappedShadowTarget).add(SUN_OFFSET);
+      this.sunLight.target.updateMatrixWorld();
+      this.shadowFocus.x = this.snappedShadowTarget.x;
+      this.shadowFocus.z = this.snappedShadowTarget.z;
+    }
     this.groundEffects.group.visible = true;
-    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.settings.particles !== 'low');
+    this.groundEffects.update(
+      snapshot,
+      MAPS[snapshot.mapId],
+      dt,
+      this.settings.particles !== 'low',
+      this.sunLight.castShadow ? this.shadowFocus : null
+    );
     if (this.showcaseKart) this.showcaseKart.root.visible = false;
 
     let visible = 0;
@@ -544,19 +646,24 @@ export class ArenaRenderer {
 
     // 2. Sync Kart Rigs
     this.seenKarts.clear();
+    const cheapKartMats = getRenderTier(this.settings) !== 'high';
     let localKartSnap = null;
     for (const ks of snapshot.karts) {
       this.seenKarts.add(ks.id);
       if (ks.id === localId) localKartSnap = ks;
       let rig = this.kartRigs.get(ks.id);
-      const lKey = JSON.stringify(ks.loadout) + '|' + ks.name;
-      if (!rig || rig.loadoutKey !== lKey) {
+      const loadout = ks.loadout ?? DEFAULT_LOADOUT;
+      if (
+        !rig ||
+        !sameLoadoutFields(rig.loadoutRef, loadout) ||
+        rig.nameRef !== ks.name ||
+        rig.cheapRef !== cheapKartMats
+      ) {
         if (rig) {
           this.scene.remove(rig.root);
           disposeKartVisualRig(rig);
         }
-        rig = buildKartVisualRig(ks.loadout ?? DEFAULT_LOADOUT, ks.name, ks.id === localId);
-        rig.loadoutKey = lKey;
+        rig = buildKartVisualRig(loadout, ks.name, ks.id === localId, cheapKartMats);
         this.scene.add(rig.root);
         this.kartRigs.set(ks.id, rig);
       }

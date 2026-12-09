@@ -20,7 +20,10 @@ export interface KartVisualRig {
   lastShieldHp: number;
   shieldPulseTimer: number;
   spinAngle: number;
-  bodyMaterials: THREE.MeshStandardMaterial[];
+  bodyMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>;
+  loadoutRef: KartLoadout | null;
+  nameRef: string;
+  cheapRef: boolean;
   loadoutKey: string;
 }
 
@@ -73,27 +76,37 @@ function drawNameplate(
   }
 }
 
-export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: boolean): KartVisualRig {
+export function buildKartVisualRig(
+  loadout: KartLoadout,
+  name: string,
+  isLocal: boolean,
+  cheapMaterials = false
+): KartVisualRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const bodyMaterials: THREE.MeshStandardMaterial[] = [];
-  const mainMat = new THREE.MeshStandardMaterial({
-    color: loadout.bodyColor,
-    roughness: 0.42,
-    metalness: 0.04,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: loadout.accentColor,
-    roughness: 0.3,
-    metalness: 0.08,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: '#0f172a',
-    roughness: 0.65,
-    metalness: 0.2,
-  });
+  const makeSurfaceMat = (color: string, roughness: number, metalness = 0) =>
+    cheapMaterials && metalness === 0
+      ? new THREE.MeshLambertMaterial({ color })
+      : new THREE.MeshStandardMaterial({ color, roughness, metalness });
+
+  const bodyMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshLambertMaterial> = [];
+  const mainMat = cheapMaterials
+    ? new THREE.MeshLambertMaterial({ color: loadout.bodyColor })
+    : new THREE.MeshStandardMaterial({
+        color: loadout.bodyColor,
+        roughness: 0.42,
+        metalness: 0.04,
+      });
+  const accentMat = cheapMaterials
+    ? new THREE.MeshLambertMaterial({ color: loadout.accentColor })
+    : new THREE.MeshStandardMaterial({
+        color: loadout.accentColor,
+        roughness: 0.3,
+        metalness: 0.08,
+      });
+  const darkMat = makeSurfaceMat('#0f172a', 0.65, cheapMaterials ? 0 : 0.2);
   bodyMaterials.push(mainMat, accentMat);
 
   const isMonster = loadout.chassis === 'mini_monster';
@@ -215,17 +228,17 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     emissive: '#38bdf8',
     emissiveIntensity: 0.9,
   });
+  const blMat = new THREE.MeshStandardMaterial({
+    color: '#ef4444',
+    emissive: '#dc2626',
+    emissiveIntensity: 0.7,
+  });
   const brakeLights: THREE.Mesh[] = [];
   for (const lx of [-0.62, 0.62]) {
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.08), headMat);
     hl.position.set(lx, 0.66, 1.44);
     bodyGroup.add(hl);
 
-    const blMat = new THREE.MeshStandardMaterial({
-      color: '#ef4444',
-      emissive: '#dc2626',
-      emissiveIntensity: 0.7,
-    });
     const bl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), blMat);
     bl.position.set(lx, 0.68, -1.44);
     bodyGroup.add(bl);
@@ -293,7 +306,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   bodyGroup.add(seat);
 
   const driverDef = DRIVER_CATALOG.find((d) => d.id === loadout.driver) ?? DRIVER_CATALOG[0]!;
-  const driverMat = new THREE.MeshStandardMaterial({ color: driverDef.primaryColor, roughness: 0.45 });
+  const driverMat = makeSurfaceMat(driverDef.primaryColor, 0.45);
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.52, 12), driverMat);
   torso.position.set(0, 1.28, -0.15);
   torso.castShadow = true;
@@ -309,7 +322,7 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
 
   const visor = new THREE.Mesh(
     new RoundedBoxGeometry(0.42, 0.19, 0.16, 2, 0.06),
-    new THREE.MeshStandardMaterial({ color: '#20354e', roughness: 0.24, metalness: 0.15 })
+    makeSurfaceMat('#20354e', 0.24, cheapMaterials ? 0 : 0.15)
   );
   visor.position.set(0, 1.73, 0.1);
   bodyGroup.add(visor);
@@ -353,19 +366,22 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
   // 4 Wheels
   const wheelRadius = isMonster ? 0.56 : 0.44;
   const wheelWidth = isMonster || loadout.wheels === 'offroad' ? 0.46 : 0.34;
-  const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
+  const tireMat = makeSurfaceMat('#111827', 0.8);
   const rimColor =
     loadout.wheels === 'gold_alloy'
       ? '#facc15'
       : loadout.wheels === 'neon_disc'
       ? '#22d3ee'
       : '#cbd5e1';
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: rimColor,
-    metalness: 0.65,
-    roughness: 0.25,
-    emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
-  });
+  const rimMat =
+    cheapMaterials && loadout.wheels !== 'neon_disc'
+      ? new THREE.MeshLambertMaterial({ color: rimColor })
+      : new THREE.MeshStandardMaterial({
+          color: rimColor,
+          metalness: 0.65,
+          roughness: 0.25,
+          emissive: loadout.wheels === 'neon_disc' ? '#0891b2' : '#000000',
+        });
 
   const frontWheelPivots: THREE.Group[] = [];
   const wheels: THREE.Mesh[] = [];
@@ -376,6 +392,16 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     [1.02, -0.92, false],
   ];
 
+  // Merge all 3 spokes into 1 wheel-spoke geometry cleanly
+  const spokeParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 3; i++) {
+    const sp = new THREE.BoxGeometry(wheelWidth + 0.055, 0.06, wheelRadius * 0.94).toNonIndexed();
+    sp.rotateX((i * Math.PI) / 3);
+    spokeParts.push(sp);
+  }
+  const mergedSpokesGeo = mergeGeometries(spokeParts, false);
+  for (const sp of spokeParts) sp.dispose();
+
   for (const [wx, wz, isFront] of wheelPositions) {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wheelRadius, wz);
@@ -384,10 +410,8 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     tire.castShadow = true;
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth + 0.03, 12), rimMat);
     rim.geometry.rotateZ(Math.PI / 2);
-    for (let i = 0; i < 3; i++) {
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(wheelWidth + 0.055, 0.06, wheelRadius * 0.94), accentMat);
-      spoke.rotation.x = i * Math.PI / 3;
-      rim.add(spoke);
+    if (mergedSpokesGeo) {
+      rim.add(new THREE.Mesh(mergedSpokesGeo, accentMat));
     }
     tire.add(rim);
     pivot.add(tire);
@@ -538,7 +562,10 @@ export function buildKartVisualRig(loadout: KartLoadout, name: string, isLocal: 
     shieldPulseTimer: 0,
     spinAngle: 0,
     bodyMaterials,
-    loadoutKey: JSON.stringify(loadout),
+    loadoutRef: loadout,
+    nameRef: name,
+    cheapRef: cheapMaterials,
+    loadoutKey: JSON.stringify(loadout) + '|' + name + '|' + (cheapMaterials ? 'L' : 'S'),
   };
 }
 
@@ -636,10 +663,18 @@ export function updateKartVisualRig(
 
 export function disposeKartVisualRig(rig: KartVisualRig): void {
   rig.nameTex.dispose();
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
   rig.root.traverse((obj) => {
-    if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-    const mat = (obj as THREE.Mesh).material;
-    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-    else if (mat) mat.dispose();
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) geos.add(mesh.geometry);
+    const mat = mesh.material;
+    if (Array.isArray(mat)) {
+      for (const m of mat) mats.add(m);
+    } else if (mat) {
+      mats.add(mat);
+    }
   });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
 }
