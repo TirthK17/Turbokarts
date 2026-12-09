@@ -490,6 +490,7 @@ export class GameSessionController {
       seekerLockWarning: this.isSeekerTargetingLocal(snap),
       pingMs: this.pingMs,
       fps: this.fpsValue,
+      ...(this.renderer ? { renderDebug: this.renderer.getRenderDebugStats() } : {}),
       netDebug: this.netSmoother.getDebugMetrics(),
       hitMarkerTimer: this.hitMarkerTimer,
       damageFlashTimer: this.damageFlashTimer,
@@ -678,6 +679,7 @@ export class GameSessionController {
         store.updateHud({
           netDebug: this.netSmoother.getDebugMetrics(),
           fps: this.fpsValue,
+          renderDebug: renderer.getRenderDebugStats(),
           ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
         });
       }

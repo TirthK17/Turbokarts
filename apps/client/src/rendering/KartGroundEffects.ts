@@ -39,7 +39,14 @@ export class KartGroundEffects {
     }
   }
 
-  update(snapshot: MatchSnapshot, map: MapDefinition, dt: number, trailsEnabled: boolean): void {
+  update(snapshot: MatchSnapshot, map: MapDefinition, dt: number, trailBudget: number | boolean): void {
+    const maxTrails =
+      typeof trailBudget === 'boolean'
+        ? trailBudget
+          ? this.marks.length
+          : 0
+        : Math.max(0, Math.min(this.marks.length, Math.round(trailBudget)));
+    const trailsEnabled = maxTrails > 0;
     if (this.mapId !== map.id || snapshot.phase === 'countdown') {
       this.mapId = map.id;
       for (const mark of this.marks) mark.age = 5;
@@ -61,7 +68,7 @@ export class KartGroundEffects {
       this.shadows.setMatrixAt(count++, t.matrix);
       if (stamp && trailsEnabled && kart.grounded && kart.drifting && kart.speed > 7 && !ground.surface) {
         for (const side of [-1, 1]) {
-          const mark = this.marks[this.cursor++ % this.marks.length]!;
+          const mark = this.marks[this.cursor++ % maxTrails]!;
           mark.x = kart.x - Math.sin(kart.yaw) * 0.85 + Math.cos(kart.yaw) * side;
           mark.z = kart.z - Math.cos(kart.yaw) * 0.85 - Math.sin(kart.yaw) * side;
           mark.y = ground.height + 0.018;
@@ -74,9 +81,10 @@ export class KartGroundEffects {
     this.shadows.count = count;
     this.shadows.instanceMatrix.needsUpdate = true;
     let visible = 0;
-    for (const mark of this.marks) {
+    for (let i = 0; i < this.marks.length; i++) {
+      const mark = this.marks[i]!;
       mark.age += dt;
-      if (mark.age >= 4 || !trailsEnabled) continue;
+      if (i >= maxTrails || mark.age >= 4 || !trailsEnabled) continue;
       const t = this.transform;
       t.position.set(mark.x, mark.y, mark.z);
       t.rotation.set(-Math.PI / 2, 0, -mark.yaw);

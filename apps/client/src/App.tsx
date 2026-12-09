@@ -81,13 +81,25 @@ export function App() {
     window.addEventListener('keydown', unlockAudio, { once: true });
 
     try {
-      const renderer = new ArenaRenderer(canvas, useGameStore.getState().settings, () => {
-        useGameStore.getState().setErrorModal({
-          title: 'Graphics Context Lost',
-          message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or reload the page.',
-        });
-      });
+      const renderer = new ArenaRenderer(
+        canvas,
+        useGameStore.getState().settings,
+        () => {
+          useGameStore.getState().setErrorModal({
+            title: 'Graphics Context Lost',
+            message: 'Your browser temporarily lost WebGL graphics context. Return to Menu or reload the page.',
+          });
+        },
+        (tier) => {
+          const st = useGameStore.getState();
+          st.setResolvedAutoTier(tier);
+          if (st.settings.graphicsPreset === 'auto') {
+            st.updateSettings(buildPresetPatch('auto', tier));
+          }
+        }
+      );
       rendererRef.current = renderer;
+      useGameStore.getState().setResolvedAutoTier(renderer.getEffectiveProfile().tier);
       controller.attachRenderer(renderer);
     } catch (err) {
       useGameStore.getState().setErrorModal({
@@ -101,6 +113,8 @@ export function App() {
       void detectAutoGraphicsTier().then((tier) => {
         if (!mounted) return;
         const st = useGameStore.getState();
+        st.setResolvedAutoTier(tier);
+        rendererRef.current?.setResolvedAutoTier(tier);
         if (st.settings.graphicsPreset === 'auto') {
           st.updateSettings(buildPresetPatch('auto', tier));
         }
@@ -166,7 +180,7 @@ export function App() {
           boxesCount: s.latestSnapshot?.boxes.length ?? 0,
         };
       },
-      bench20x120: async (frameCount = 60, preset?: 'low' | 'medium' | 'high') => {
+      bench20x120: async (frameCount = 60, preset?: 'low' | 'medium' | 'high' | 'ultra') => {
         const renderer = rendererRef.current;
         if (!renderer) throw new Error('Renderer unavailable');
         benchActive = true;
@@ -175,13 +189,7 @@ export function App() {
           if (preset) {
             renderer.applySettings({
               ...prevSettings,
-              graphicsPreset: preset,
-              shadows: preset !== 'low',
-              bloom: preset === 'high',
-              particles: preset,
-              waterQuality: preset === 'high' ? 'high' : 'low',
-              environmentDetail: preset,
-              renderScale: preset === 'low' ? 0.85 : 1.0,
+              ...buildPresetPatch(preset),
             });
           }
           const benchSim = new ArenaSimulation({
@@ -241,6 +249,7 @@ export function App() {
             if (f >= 5) wallDeltasMs.push(afterWall - prevWall);
             prevWall = afterWall;
           }
+          const benchStats = renderer.getRenderDebugStats();
           renderer.applySettings(prevSettings);
           const sorted = [...frameTimesMs].sort((a, b) => a - b);
           const avgMs = frameTimesMs.reduce((a, b) => a + b, 0) / frameTimesMs.length;
@@ -253,14 +262,8 @@ export function App() {
             avgWallMs: Number(avgWall.toFixed(2)),
             wallFps: Number((1000 / Math.max(0.1, avgWall)).toFixed(1)),
             approxRenderFps: Number((1000 / Math.max(0.1, avgMs)).toFixed(1)),
-            glRenderer: (() => {
-              try {
-                const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-                return gl ? String(gl.getParameter(gl.RENDERER)) : 'unknown';
-              } catch {
-                return 'unknown';
-              }
-            })(),
+            renderStats: benchStats,
+            glRenderer: benchStats.glRenderer,
           };
         } finally {
           benchActive = false;

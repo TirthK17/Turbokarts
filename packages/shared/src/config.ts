@@ -108,6 +108,7 @@ export type ControlScheme = 'auto' | 'keyboard' | 'touch' | 'gamepad';
 export interface GameSettings {
   graphicsPreset: GraphicsPreset;
   renderScale: number;
+  adaptiveResolution: boolean;
   fpsLimit: 0 | 30 | 60 | 120;
   fov: number;
   shadows: boolean;
@@ -134,6 +135,7 @@ export interface GameSettings {
   uiVolume: number;
   muted: boolean;
   showFps: boolean;
+  renderStatsOverlay: boolean;
   showMinimap: boolean;
   networkDebugOverlay: boolean;
 }
@@ -141,6 +143,7 @@ export interface GameSettings {
 export const DEFAULT_SETTINGS: GameSettings = {
   graphicsPreset: 'auto',
   renderScale: 1.0,
+  adaptiveResolution: false,
   fpsLimit: 0,
   fov: 64,
   shadows: true,
@@ -167,6 +170,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   uiVolume: 0.7,
   muted: false,
   showFps: true,
+  renderStatsOverlay: false,
   showMinimap: true,
   networkDebugOverlay: false,
 };

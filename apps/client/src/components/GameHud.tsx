@@ -29,6 +29,8 @@ export function GameHud({
 }: Props) {
   const hud = useGameStore((s) => s.hud);
   const showFps = useGameStore((s) => s.settings.showFps);
+  const showRenderStats = useGameStore((s) => s.settings.renderStatsOverlay);
+  const showScaleBadge = useGameStore((s) => s.settings.adaptiveResolution || s.settings.graphicsPreset === 'auto');
   const showNetDebug = useGameStore((s) => s.settings.networkDebugOverlay);
   const controlScheme = useGameStore((s) => s.settings.controlScheme);
   const sessionMode = useGameStore((s) => s.sessionMode);
@@ -200,8 +202,20 @@ export function GameHud({
           </div>
           <div className="rounded-lg bg-slate-950/65 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-slate-300 backdrop-blur">
             {showFps ? `${hud.fps} FPS` : ''}
+            {showFps && showScaleBadge ? ` · ${Math.round(hud.renderDebug.dynamicScale * 100)}%` : ''}
             {sessionMode === 'online' ? ` · ${hud.pingMs} ms` : ' · OFFLINE'}
           </div>
+          {showRenderStats && (
+            <div
+              data-testid="render-stats-overlay"
+              className="pointer-events-none mt-1 rounded-lg border border-emerald-400/30 bg-slate-950/85 px-2.5 py-1 font-mono text-[10px] leading-tight text-emerald-200 backdrop-blur shadow-lg"
+            >
+              <div>
+                TIER {hud.renderDebug.tier.toUpperCase()} · DC {hud.renderDebug.drawCalls} · TRIS{' '}
+                {hud.renderDebug.triangles} · SCALE {Math.round(hud.renderDebug.dynamicScale * 100)}%
+              </div>
+            </div>
+          )}
           {showNetDebug && (
             <div
               data-testid="network-debug-overlay"

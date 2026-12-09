@@ -16,7 +16,8 @@ interface ParticleSlot {
 }
 
 export class ParticleSystem {
-  private readonly maxCount = 720;
+  readonly capacity = 1200;
+  private activeBudget = 800;
   private readonly mesh: THREE.InstancedMesh;
   private readonly pool: ParticleSlot[] = [];
   private readonly dummy = new THREE.Object3D();
@@ -25,12 +26,12 @@ export class ParticleSystem {
   constructor(scene: THREE.Scene) {
     const geo = new THREE.DodecahedronGeometry(0.45, 0);
     const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-    this.mesh = new THREE.InstancedMesh(geo, mat, this.maxCount);
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.capacity);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
 
     const zeroColor = new THREE.Color('#ffffff');
-    for (let i = 0; i < this.maxCount; i++) {
+    for (let i = 0; i < this.capacity; i++) {
       this.pool.push({
         active: false,
         x: 0,
@@ -54,6 +55,30 @@ export class ParticleSystem {
     scene.add(this.mesh);
   }
 
+  setBudget(budget: number): void {
+    const next = Math.max(0, Math.min(this.capacity, Math.round(budget)));
+    if (next === this.activeBudget) return;
+    this.activeBudget = next;
+    if (this.cursor >= next && next > 0) this.cursor = 0;
+    let cleared = false;
+    for (let i = next; i < this.capacity; i++) {
+      const p = this.pool[i]!;
+      if (p.active) {
+        p.active = false;
+        this.dummy.position.set(0, -999, 0);
+        this.dummy.scale.setScalar(0);
+        this.dummy.updateMatrix();
+        this.mesh.setMatrixAt(i, this.dummy.matrix);
+        cleared = true;
+      }
+    }
+    if (cleared) this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  getBudget(): number {
+    return this.activeBudget;
+  }
+
   emit(
     x: number,
     y: number,
@@ -66,8 +91,9 @@ export class ParticleSystem {
     life = 0.55,
     gravity = 8
   ): void {
+    if (this.activeBudget <= 0) return;
     const slot = this.pool[this.cursor]!;
-    this.cursor = (this.cursor + 1) % this.maxCount;
+    this.cursor = (this.cursor + 1) % this.activeBudget;
     slot.active = true;
     slot.x = x;
     slot.y = y;
@@ -104,7 +130,7 @@ export class ParticleSystem {
 
   update(dt: number): void {
     let anyDirty = false;
-    for (let i = 0; i < this.maxCount; i++) {
+    for (let i = 0; i < this.activeBudget; i++) {
       const p = this.pool[i]!;
       if (!p.active) continue;
       anyDirty = true;

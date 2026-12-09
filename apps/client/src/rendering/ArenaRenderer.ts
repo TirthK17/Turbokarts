@@ -18,6 +18,17 @@ import { buildMapGroup, createMysteryBoxTexture, type BuiltMapScene } from './Ma
 import { ParticleSystem } from './ParticleSystem.js';
 import { buildShowroom } from './Showroom.js';
 import { KartGroundEffects } from './KartGroundEffects.js';
+import {
+  collectDeviceAutoSignals,
+  DynamicResolutionScaler,
+  persistAutoTier,
+  pickAutoTierFromSignals,
+  probeWebGLSignals,
+  readPersistedAutoTier,
+  resolveEffectiveQualityProfile,
+  type EffectiveQualityProfile,
+  type QualityTier,
+} from './QualityProfile.js';
 import { WeaponVisualPool } from './WeaponVisuals.js';
 
 interface ShockRingVisual {
@@ -67,15 +78,30 @@ export class ArenaRenderer {
   private cameraTarget = new THREE.Vector3(0, 1.5, 0);
   private shakeIntensity = 0;
   private settings: GameSettings;
+  private resolvedAutoTier: QualityTier;
+  private effectiveProfile: EffectiveQualityProfile;
+  private readonly resolutionScaler = new DynamicResolutionScaler();
+  private readonly glRendererName: string;
+  private autoSampleElapsedSec = 0;
+  private autoSampleSumMs = 0;
+  private autoSampleFrames = 0;
+  private autoSampleSettled = false;
+  private onAutoTierSettled?: (tier: QualityTier) => void;
   private handleContextLost = (event: Event) => {
     event.preventDefault();
     this.onContextLost?.();
   };
   private onContextLost?: () => void;
 
-  constructor(canvas: HTMLCanvasElement, settings: GameSettings, onContextLost?: () => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    settings: GameSettings,
+    onContextLost?: () => void,
+    onAutoTierSettled?: (tier: QualityTier) => void
+  ) {
     this.settings = settings;
     this.onContextLost = onContextLost;
+    this.onAutoTierSettled = onAutoTierSettled;
 
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -87,31 +113,45 @@ export class ArenaRenderer {
       throw new Error('WebGL initialization failed. Please enable hardware acceleration or try a modern browser.');
     }
 
-    this.renderer.shadowMap.enabled = settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const glInfo = probeWebGLSignals(this.renderer.getContext());
+    this.glRendererName = glInfo.glRenderer;
+    const initialSignals = {
+      ...collectDeviceAutoSignals(this.renderer.getContext()),
+      glRenderer: glInfo.glRenderer,
+      maxTextureSize: glInfo.maxTextureSize,
+    };
+    this.resolvedAutoTier = readPersistedAutoTier() ?? pickAutoTierFromSignals(initialSignals);
+    this.effectiveProfile = resolveEffectiveQualityProfile(settings, this.resolvedAutoTier);
+    this.resolutionScaler.reset(settings.renderScale);
+
+    this.renderer.shadowMap.enabled = this.effectiveProfile.shadowsEnabled;
+    this.renderer.shadowMap.type =
+      this.effectiveProfile.shadowType === 'pcf_soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
 
-    this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.2, 420);
+    this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.2, Math.max(280, this.effectiveProfile.drawDistance + 80));
 
     this.hemiLight = new THREE.HemisphereLight('#def2ff', '#bdc8dc', 2.4);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff7ed', 2.5);
     this.sunLight.position.set(45, 72, 35);
-    this.sunLight.castShadow = settings.shadows;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.castShadow = this.effectiveProfile.shadowsEnabled;
+    const initShadowSize = Math.max(512, this.effectiveProfile.shadowMapSize || 1024);
+    this.sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
     this.sunLight.shadow.normalBias = 0.035;
     this.sunLight.shadow.bias = -0.00015;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 210;
-    const d = 78;
+    const d = this.effectiveProfile.shadowFrustumHalf || 52;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
     this.scene.add(this.sunLight);
     this.scene.add(this.groundEffects.group);
 
@@ -135,25 +175,99 @@ export class ArenaRenderer {
     this.applySettings(settings);
   }
 
+  setResolvedAutoTier(tier: QualityTier): void {
+    if (this.resolvedAutoTier === tier) return;
+    this.resolvedAutoTier = tier;
+    persistAutoTier(tier);
+    if (this.settings.graphicsPreset === 'auto') {
+      this.applySettings(this.settings);
+    }
+  }
+
+  getEffectiveProfile(): EffectiveQualityProfile {
+    return this.effectiveProfile;
+  }
+
+  getRenderDebugStats() {
+    return {
+      tier: this.effectiveProfile.tier,
+      preset: this.settings.graphicsPreset,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      dynamicScale: Number(this.effectiveProfile.effectiveRenderScale.toFixed(2)),
+      effectiveDpr: Number(this.effectiveProfile.effectiveDpr.toFixed(2)),
+      postProcessing: this.effectiveProfile.postProcessing.enabled,
+      shadowsEnabled: this.effectiveProfile.shadowsEnabled,
+      glRenderer: this.glRendererName,
+    };
+  }
+
   applySettings(settings: GameSettings): void {
-    const rebuildMap = this.settings.environmentDetail !== settings.environmentDetail;
+    const prevProfile = this.effectiveProfile;
+    const prevBaseScale = this.settings.renderScale;
     this.settings = settings;
-    const dprCap =
-      settings.graphicsPreset === 'low'
-        ? 0.85
-        : settings.graphicsPreset === 'medium'
-        ? 1.15
-        : 1.5;
-    const scale = Math.max(0.5, Math.min(1.5, settings.renderScale));
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * scale);
-    this.renderer.shadowMap.enabled = settings.shadows && settings.graphicsPreset !== 'low';
-    this.sunLight.castShadow = this.renderer.shadowMap.enabled;
+    if (Math.abs(prevBaseScale - settings.renderScale) > 0.001) {
+      this.resolutionScaler.reset(settings.renderScale);
+    }
+    const nextProfile = resolveEffectiveQualityProfile(settings, this.resolvedAutoTier, this.resolutionScaler.getScale());
+    this.effectiveProfile = nextProfile;
+
+    const rebuildMap =
+      prevProfile.environmentDetail !== nextProfile.environmentDetail ||
+      prevProfile.floorTextureSize !== nextProfile.floorTextureSize;
+
+    this.renderer.setPixelRatio(nextProfile.effectiveDpr);
+    this.particles.setBudget(nextProfile.particleBudget);
+
+    const wantedShadowType =
+      nextProfile.shadowType === 'pcf_soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (this.renderer.shadowMap.type !== wantedShadowType) {
+      this.renderer.shadowMap.type = wantedShadowType;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.renderer.shadowMap.enabled = nextProfile.shadowsEnabled;
+    this.sunLight.castShadow = nextProfile.shadowsEnabled;
+
+    if (nextProfile.shadowsEnabled && nextProfile.shadowMapSize > 0) {
+      const targetSize = nextProfile.shadowMapSize;
+      if (this.sunLight.shadow.mapSize.width !== targetSize) {
+        this.sunLight.shadow.mapSize.set(targetSize, targetSize);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      const d = nextProfile.shadowFrustumHalf;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    if (this.builtMap?.waterMesh) {
+      const wm = this.builtMap.waterMesh;
+      const wMat = wm.material as THREE.MeshStandardMaterial;
+      wMat.roughness = nextProfile.waterQuality === 'high' ? 0.28 : 0.92;
+      wMat.flatShading = nextProfile.waterQuality === 'low';
+      wMat.needsUpdate = true;
+      if (nextProfile.waterQuality === 'low') {
+        wm.position.y = wm.userData.baseY as number;
+      }
+    }
+
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.round(nextProfile.drawDistance * 0.36);
+      this.scene.fog.far = nextProfile.drawDistance;
+    }
+
     if (rebuildMap && this.currentMapId) {
       const mapId = this.currentMapId;
       this.currentMapId = null;
       this.loadMap(mapId);
     }
     this.camera.fov = settings.fov;
+    this.camera.far = Math.max(260, nextProfile.drawDistance + 80);
     this.camera.updateProjectionMatrix();
   }
 
@@ -164,17 +278,15 @@ export class ArenaRenderer {
       this.builtMap.dispose();
     }
 
-
     const map = MAPS[mapId];
     this.currentMapId = mapId;
-    this.scene.fog = new THREE.Fog(map.fogColor, 95, 270);
+    const farDist = this.effectiveProfile.drawDistance;
+    this.scene.fog = new THREE.Fog(map.fogColor, Math.round(farDist * 0.36), farDist);
     this.sunLight.color.set(map.sunColor);
     this.hemiLight.color.set(map.ambientColor);
 
-    this.builtMap = buildMapGroup(map, this.settings.environmentDetail);
+    this.builtMap = buildMapGroup(map, this.effectiveProfile.environmentDetail);
     this.scene.add(this.builtMap.group);
-
-
   }
 
   private spawnExpandingRing(x: number, y: number, z: number, color: string, maxRadius: number, life = 0.42, withArcs = false): void {
@@ -336,14 +448,52 @@ export class ArenaRenderer {
       if (this.builtMap) {
         this.builtMap.group.visible = true;
         const map = MAPS[snapshot.mapId];
-        this.scene.fog = new THREE.Fog(map.fogColor, 95, 270);
+        const farDist = this.effectiveProfile.drawDistance;
+        this.scene.fog = new THREE.Fog(map.fogColor, Math.round(farDist * 0.36), farDist);
         this.sunLight.color.set(map.sunColor);
         this.hemiLight.color.set(map.ambientColor);
       }
     }
     this.loadMap(snapshot.mapId);
+    if (dt > 0 && dt < 0.25) {
+      const frameMs = dt * 1000;
+      if (this.settings.graphicsPreset === 'auto' && !this.autoSampleSettled && snapshot.phase === 'active') {
+        this.autoSampleElapsedSec += dt;
+        this.autoSampleSumMs += frameMs;
+        this.autoSampleFrames += 1;
+        if (this.autoSampleElapsedSec >= 2.0 && this.autoSampleFrames >= 12) {
+          this.autoSampleSettled = true;
+          const avgFrameMs = this.autoSampleSumMs / this.autoSampleFrames;
+          const glInfo = probeWebGLSignals(this.renderer.getContext());
+          const settledTier = pickAutoTierFromSignals({
+            ...collectDeviceAutoSignals(this.renderer.getContext()),
+            glRenderer: glInfo.glRenderer,
+            maxTextureSize: glInfo.maxTextureSize,
+            avgFrameMs,
+          });
+          this.setResolvedAutoTier(settledTier);
+          this.onAutoTierSettled?.(settledTier);
+        }
+      }
+      if (
+        this.resolutionScaler.update(
+          dt,
+          frameMs,
+          this.settings.renderScale,
+          this.effectiveProfile.targetFrameMs,
+          this.effectiveProfile.adaptiveActive
+        )
+      ) {
+        this.effectiveProfile = resolveEffectiveQualityProfile(
+          this.settings,
+          this.resolvedAutoTier,
+          this.resolutionScaler.getScale()
+        );
+        this.renderer.setPixelRatio(this.effectiveProfile.effectiveDpr);
+      }
+    }
     this.groundEffects.group.visible = true;
-    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.settings.particles !== 'low');
+    this.groundEffects.update(snapshot, MAPS[snapshot.mapId], dt, this.effectiveProfile.trailCount);
     if (this.showcaseKart) this.showcaseKart.root.visible = false;
 
     let visible = 0;
@@ -361,7 +511,7 @@ export class ArenaRenderer {
       this.boxRings.setMatrixAt(visible++, transform.matrix);
     }
     this.boxCubes.visible = true;
-    this.boxRings.visible = this.settings.bloom;
+    this.boxRings.visible = this.effectiveProfile.postProcessing.bloom || this.effectiveProfile.tier === 'low';
     this.boxCubes.count = this.boxRings.count = visible;
     this.boxCubes.instanceMatrix.needsUpdate = this.boxRings.instanceMatrix.needsUpdate = true;
 
@@ -531,7 +681,7 @@ export class ArenaRenderer {
       for (const bt of this.builtMap.boostTextures) {
         bt.offset.y = -(timeSec * 1.8) % 1;
       }
-      if (this.builtMap.waterMesh && this.settings.waterQuality === 'high') {
+      if (this.builtMap.waterMesh && this.effectiveProfile.waterQuality === 'high') {
         this.builtMap.waterMesh.position.y = (this.builtMap.waterMesh.userData.baseY as number) +
           (this.settings.reducedMotion ? 0 : Math.sin(timeSec * 1.4) * 0.08);
       }

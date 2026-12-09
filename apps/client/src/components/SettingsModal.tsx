@@ -5,8 +5,8 @@ import {
   buildPresetPatch,
   detectAutoGraphicsTier,
   pickAutoPresetFromSignals,
+  PRESET_DESCRIPTIONS,
   tryRebindKey,
-  type ResolvedQualityTier,
 } from '../utils/settingsHelpers.js';
 
 interface Props {
@@ -33,6 +33,10 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const settings = useGameStore((s) => s.settings);
   const updateSettings = useGameStore((s) => s.updateSettings);
+  const resolvedAutoTier = useGameStore((s) => s.resolvedAutoTier);
+  const setResolvedAutoTier = useGameStore((s) => s.setResolvedAutoTier);
+  const hudRenderDebug = useGameStore((s) => s.hud.renderDebug);
+  const hudFps = useGameStore((s) => s.hud.fps);
   const restoreDefaults = useGameStore((s) => s.restoreDefaultSettings);
   const screen = useGameStore((s) => s.screen);
 
@@ -40,7 +44,6 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
   const [tab, setTab] = useState<'graphics' | 'controls' | 'audio'>('graphics');
   const [rebinding, setRebinding] = useState<{ action: ControlAction; slotIndex: number } | null>(null);
   const [rebindError, setRebindError] = useState<string | null>(null);
-  const [autoTier, setAutoTier] = useState<ResolvedQualityTier | null>(null);
 
   if (!settingsOpen) return null;
 
@@ -57,17 +60,16 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
         deviceMemoryGb: nav.deviceMemory,
         hardwareConcurrency: nav.hardwareConcurrency,
       });
-      setAutoTier(initialTier);
+      setResolvedAutoTier(initialTier);
       updateSettings(buildPresetPatch('auto', initialTier));
       void detectAutoGraphicsTier().then((sampledTier) => {
-        setAutoTier(sampledTier);
+        setResolvedAutoTier(sampledTier);
         if (useGameStore.getState().settings.graphicsPreset === 'auto') {
           updateSettings(buildPresetPatch('auto', sampledTier));
         }
       });
       return;
     }
-    setAutoTier(null);
     updateSettings(buildPresetPatch(preset));
   };
 
@@ -127,14 +129,15 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
               <div>
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300">GRAPHICS QUALITY PRESET</label>
-                  {settings.graphicsPreset === 'auto' && autoTier && (
-                    <span className="text-[11px] font-bold text-cyan-300 uppercase">
-                      AUTO DETECTED: {autoTier}
-                    </span>
-                  )}
+                  <span className="text-[11px] font-bold text-cyan-300 uppercase">
+                    {settings.graphicsPreset === 'auto'
+                      ? `AUTO TIER: ${resolvedAutoTier}`
+                      : `ACTIVE: ${hudRenderDebug.tier}`}
+                    {screen === 'playing' ? ` · ${hudFps} FPS` : ''}
+                  </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {(['low', 'medium', 'high', 'ultra', 'auto', 'custom'] as GraphicsPreset[]).map((p) => (
+                  {(['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as GraphicsPreset[]).map((p) => (
                     <button
                       key={p}
                       type="button"
@@ -149,9 +152,12 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     </button>
                   ))}
                 </div>
+                <p className="mt-1.5 text-[11px] text-slate-400">
+                  {PRESET_DESCRIPTIONS[settings.graphicsPreset]}
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
                   <span className="text-xs font-bold text-slate-300">
                     Render Scale: {Math.round(settings.renderScale * 100)}%
@@ -178,6 +184,23 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     value={settings.fov}
                     onChange={(e) => updateSettings({ fov: Number(e.target.value) })}
                   />
+                </label>
+
+                <label className="flex flex-col gap-1 rounded-xl bg-slate-800/60 p-3">
+                  <span className="text-xs font-bold text-slate-300">FPS Limit</span>
+                  <select
+                    aria-label="FPS Limit"
+                    value={settings.fpsLimit}
+                    onChange={(e) =>
+                      updateSettings({ fpsLimit: Number(e.target.value) as 0 | 30 | 60 | 120 })
+                    }
+                    className="rounded-lg bg-slate-950 px-2.5 py-1 text-xs font-bold text-white"
+                  >
+                    <option value={0}>Unlimited (Monitor VSync)</option>
+                    <option value={30}>30 FPS (Battery Saver)</option>
+                    <option value={60}>60 FPS</option>
+                    <option value={120}>120 FPS</option>
+                  </select>
                 </label>
               </div>
 
@@ -241,8 +264,9 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                 {(
                   [
                     ['shadows', 'Shadows'],
-                    ['bloom', 'Pickup Glow'],
-                    ['antialiasing', 'Anti-Aliasing (on reload)'],
+                    ['bloom', 'Glow (Bloom)'],
+                    ['antialiasing', 'Anti-Aliasing'],
+                    ['adaptiveResolution', 'Adaptive Resolution'],
                   ] as const
                 ).map(([key, label]) => (
                   <label
@@ -265,6 +289,7 @@ export function SettingsModal({ onLeaveMatch, onToggleFullscreen }: Props) {
                     ['cameraShake', 'Camera Shake'],
                     ['reducedMotion', 'Reduced Motion'],
                     ['showFps', 'Show FPS'],
+                    ['renderStatsOverlay', 'Render Stats'],
                     ['showMinimap', 'Show Minimap'],
                     ['networkDebugOverlay', 'Network Debug'],
                   ] as const
