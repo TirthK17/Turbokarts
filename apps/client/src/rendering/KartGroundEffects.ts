@@ -56,11 +56,13 @@ export class KartGroundEffects {
     let count = 0;
     for (const kart of snapshot.karts) {
       if (!kart.alive) continue;
-      const ground = sampleGroundHeight(map, kart.x, kart.y, kart.z);
       const insideDirectional =
         directionalShadowFocus !== null &&
         Math.abs(kart.x - directionalShadowFocus.x) <= directionalShadowFocus.halfExtent - 3 &&
         Math.abs(kart.z - directionalShadowFocus.z) <= directionalShadowFocus.halfExtent - 3;
+      const wantTrail = stamp && trailsEnabled && kart.grounded && kart.drifting && kart.speed > 7;
+      if (insideDirectional && !wantTrail) continue;
+      const ground = sampleGroundHeight(map, kart.x, kart.y, kart.z);
       if (!insideDirectional) {
         const altitude = Math.max(0, kart.y - ground.height);
         const t = this.transform;
@@ -71,7 +73,7 @@ export class KartGroundEffects {
         t.updateMatrix();
         this.shadows.setMatrixAt(count++, t.matrix);
       }
-      if (stamp && trailsEnabled && kart.grounded && kart.drifting && kart.speed > 7 && !ground.surface) {
+      if (wantTrail && !ground.surface) {
         for (const side of [-1, 1]) {
           const mark = this.marks[this.cursor++ % this.marks.length]!;
           mark.x = kart.x - Math.sin(kart.yaw) * 0.85 + Math.cos(kart.yaw) * side;

@@ -10,6 +10,57 @@ export function MinimapCanvas() {
     if (!showMinimap) return;
     let raf = 0;
     let lastTick = -1;
+    let staticCanvas: HTMLCanvasElement | null = null;
+    let cachedMapId = '';
+    let cachedW = 0;
+    let cachedH = 0;
+
+    const ensureStaticLayer = (mapId: keyof typeof MAPS, w: number, h: number) => {
+      if (staticCanvas && cachedMapId === mapId && cachedW === w && cachedH === h) {
+        return staticCanvas;
+      }
+      if (!staticCanvas) staticCanvas = document.createElement('canvas');
+      staticCanvas.width = w;
+      staticCanvas.height = h;
+      cachedMapId = mapId;
+      cachedW = w;
+      cachedH = h;
+      const sctx = staticCanvas.getContext('2d');
+      if (!sctx) return staticCanvas;
+      const map = MAPS[mapId];
+      const pad = 6;
+      const scale = Math.min((w - pad * 2) / (map.halfX * 2), (h - pad * 2) / (map.halfZ * 2));
+      const toX = (x: number) => w / 2 + x * scale;
+      const toZ = (z: number) => h / 2 + z * scale;
+
+      sctx.clearRect(0, 0, w, h);
+      sctx.fillStyle = 'rgba(8, 15, 32, 0.92)';
+      sctx.fillRect(0, 0, w, h);
+
+      // Arena boundary
+      sctx.strokeStyle = '#38bdf8';
+      sctx.lineWidth = 1.5;
+      sctx.strokeRect(
+        toX(-map.halfX),
+        toZ(-map.halfZ),
+        map.halfX * 2 * scale,
+        map.halfZ * 2 * scale
+      );
+
+      // Elevated surfaces & ramps
+      for (const s of map.surfaces) {
+        sctx.fillStyle = s.kind === 'ramp' ? 'rgba(251, 146, 60, 0.45)' : 'rgba(56, 189, 248, 0.32)';
+        sctx.fillRect(toX(s.x - s.hx), toZ(s.z - s.hz), s.hx * 2 * scale, s.hz * 2 * scale);
+      }
+
+      // Obstacles
+      sctx.fillStyle = '#475569';
+      for (const o of map.obstacles) {
+        sctx.fillRect(toX(o.x - o.hx), toZ(o.z - o.hz), o.hx * 2 * scale, o.hz * 2 * scale);
+      }
+      return staticCanvas;
+    };
+
     const draw = () => {
       const canvas = canvasRef.current;
       const snap = useGameStore.getState().latestSnapshot;
@@ -26,31 +77,9 @@ export function MinimapCanvas() {
           const toX = (x: number) => w / 2 + x * scale;
           const toZ = (z: number) => h / 2 + z * scale;
 
+          const bg = ensureStaticLayer(snap.mapId, w, h);
           ctx.clearRect(0, 0, w, h);
-          ctx.fillStyle = 'rgba(8, 15, 32, 0.88)';
-          ctx.fillRect(0, 0, w, h);
-
-          // Arena boundary
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(
-            toX(-map.halfX),
-            toZ(-map.halfZ),
-            map.halfX * 2 * scale,
-            map.halfZ * 2 * scale
-          );
-
-          // Elevated surfaces & ramps
-          for (const s of map.surfaces) {
-            ctx.fillStyle = s.kind === 'ramp' ? 'rgba(251, 146, 60, 0.45)' : 'rgba(56, 189, 248, 0.32)';
-            ctx.fillRect(toX(s.x - s.hx), toZ(s.z - s.hz), s.hx * 2 * scale, s.hz * 2 * scale);
-          }
-
-          // Obstacles
-          ctx.fillStyle = '#475569';
-          for (const o of map.obstacles) {
-            ctx.fillRect(toX(o.x - o.hx), toZ(o.z - o.hz), o.hx * 2 * scale, o.hz * 2 * scale);
-          }
+          ctx.drawImage(bg, 0, 0);
 
           // Active mystery boxes
           ctx.fillStyle = '#facc15';
@@ -88,13 +117,16 @@ export function MinimapCanvas() {
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      staticCanvas = null;
+    };
   }, [showMinimap]);
 
   if (!showMinimap) return null;
 
   return (
-    <div className="rounded-xl border border-cyan-400/25 bg-slate-950/75 p-1.5 backdrop-blur-md shadow-lg">
+    <div className="rounded-xl border border-cyan-400/25 bg-slate-950/90 p-1.5 shadow-lg">
       <canvas
         ref={canvasRef}
         width={148}

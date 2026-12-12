@@ -64,6 +64,18 @@ export class GameSessionController {
   private netSmoother = new NetSmoother();
 
   private lastWeaponId: WeaponId | null = null;
+  private lastWeaponAmmo = -1;
+  private lastHudHp = -1;
+  private lastHudShieldHp = -1;
+  private lastKillEventId: number | string | null = null;
+  private lastHudSyncMs = 0;
+  private lastInputSentAtMs = 0;
+  private lastSentSeq = -1;
+  private lastSentThrottle = 0;
+  private lastSentSteer = 0;
+  private lastSentDrift = false;
+  private lastSentFire = false;
+  private lastSentRecover = false;
   private lastDamageTaken = 0;
   private lastShotsHit = 0;
   private lastAlive = true;
@@ -302,12 +314,12 @@ export class GameSessionController {
 
     room.onMessage('state_frame', (frame: MatchFrame) => {
       const base = this.netSmoother.snapshotBuffer.at(-1)?.snapshot;
-      if (room === this.room && base) this.pushSnapshot(decodeFrame(base, frame));
+      if (room === this.room && base) this.pushSnapshot(decodeFrame(base, frame), true);
     });
 
     room.onMessage('state_snapshot', (snap: MatchSnapshot) => {
       if (room !== this.room) return;
-      this.pushSnapshot(snap);
+      this.pushSnapshot(snap, false);
       const store = useGameStore.getState();
       if (store.screen === 'lobby' && snap.phase !== 'waiting') {
         store.setScreen('playing');
@@ -360,38 +372,61 @@ export class GameSessionController {
     });
   }
 
-  private pushSnapshot(snap: MatchSnapshot): void {
+  private pushSnapshot(snap: MatchSnapshot, throttleHud = false): void {
     this.netSmoother.pushSnapshot(snap, this.localId, performance.now());
-    this.processSnapshotFeedback(snap);
+    this.processSnapshotFeedback(snap, throttleHud);
   }
 
-  private processSnapshotFeedback(snap: MatchSnapshot): void {
+  private processSnapshotFeedback(snap: MatchSnapshot, throttleHud = false): void {
     const local = snap.karts.find((k) => k.id === this.localId);
+    let importantChange = false;
     if (local) {
       if (this.localSim && this.lastWeaponId === null && local.weaponId !== null) {
         this.triggerRoulette(local.weaponId);
       }
+      if (this.lastWeaponId !== local.weaponId || this.lastWeaponAmmo !== local.weaponAmmo) {
+        importantChange = true;
+      }
       if (this.lastWeaponId && !local.weaponId) useGameStore.getState().updateHud({ bannerText: null });
       this.lastWeaponId = local.weaponId;
+      this.lastWeaponAmmo = local.weaponAmmo;
+
+      if (local.hp !== this.lastHudHp || local.shieldHp !== this.lastHudShieldHp) {
+        this.lastHudHp = local.hp;
+        this.lastHudShieldHp = local.shieldHp;
+        importantChange = true;
+      }
 
       if (local.damageTaken > this.lastDamageTaken) {
         this.damageFlashTimer = 0.45;
         this.sound.playCollision(0.8);
+        importantChange = true;
       }
       this.lastDamageTaken = local.damageTaken;
 
       if (local.shotsHit > this.lastShotsHit) {
         this.hitMarkerTimer = 0.25;
+        importantChange = true;
       }
       this.lastShotsHit = local.shotsHit;
 
+      if (this.lastAlive !== local.alive) {
+        importantChange = true;
+      }
       if (!this.lastAlive && local.alive) {
         this.sound.playRespawn();
       }
       this.lastAlive = local.alive;
     }
 
+    const headKillId = snap.killFeed[0]?.eventId ?? null;
+    if (headKillId !== this.lastKillEventId) {
+      this.lastKillEventId = headKillId;
+      importantChange = true;
+    }
+
     if (this.lastPhase !== snap.phase) {
+      importantChange = true;
       if (snap.phase === 'active') this.sound.playCountdown(true);
       if (snap.phase === 'celebration') this.sound.playVictory();
       if (snap.phase === 'countdown') this.recordedCurrentMatch = false;
@@ -419,7 +454,10 @@ export class GameSessionController {
     }
 
     useGameStore.getState().setSnapshot(snap);
-    this.syncHudFromSnapshot(snap, false);
+    const nowMs = performance.now();
+    if (!throttleHud || importantChange || nowMs - this.lastHudSyncMs >= 80) {
+      this.syncHudFromSnapshot(snap, false);
+    }
   }
 
   private triggerRoulette(weaponId: WeaponId): void {
@@ -476,6 +514,7 @@ export class GameSessionController {
   }
 
   private syncHudFromSnapshot(snap: MatchSnapshot, force: boolean): void {
+    this.lastHudSyncMs = performance.now();
     const sorted = sortLeaderboard(snap.karts);
     const local = snap.karts.find((k) => k.id === this.localId) ?? null;
     const banner = snap.killFeed[0]?.banner ?? null;
@@ -551,6 +590,18 @@ export class GameSessionController {
     this.pendingSubTickRecover = false;
     this.netSmoother.reset();
     this.lastWeaponId = null;
+    this.lastWeaponAmmo = -1;
+    this.lastHudHp = -1;
+    this.lastHudShieldHp = -1;
+    this.lastKillEventId = null;
+    this.lastHudSyncMs = 0;
+    this.lastInputSentAtMs = 0;
+    this.lastSentSeq = -1;
+    this.lastSentThrottle = 0;
+    this.lastSentSteer = 0;
+    this.lastSentDrift = false;
+    this.lastSentFire = false;
+    this.lastSentRecover = false;
     this.lastDamageTaken = 0;
     this.lastShotsHit = 0;
     this.lastAlive = true;
@@ -658,8 +709,25 @@ export class GameSessionController {
         }
 
         this.inputSendAcc += dt;
-        if (this.inputSendAcc >= 1 / GAME_CONFIG.inputSendHz) {
+        const inputChanged =
+          input.throttle !== this.lastSentThrottle ||
+          Math.abs(input.steer - this.lastSentSteer) > 0.02 ||
+          input.drift !== this.lastSentDrift ||
+          input.fire !== this.lastSentFire ||
+          input.recover !== this.lastSentRecover;
+        const nowInputMs = performance.now();
+        if (
+          this.inputSendAcc >= 1 / GAME_CONFIG.inputSendHz ||
+          (this.seq > this.lastSentSeq && inputChanged && nowInputMs - this.lastInputSentAtMs >= 17)
+        ) {
           this.inputSendAcc = 0;
+          this.lastInputSentAtMs = nowInputMs;
+          this.lastSentSeq = this.seq;
+          this.lastSentThrottle = input.throttle;
+          this.lastSentSteer = input.steer;
+          this.lastSentDrift = input.drift;
+          this.lastSentFire = input.fire;
+          this.lastSentRecover = input.recover;
           const payloadInput: SimInput = {
             ...input,
             fire: input.fire || this.pendingSubTickFire,
@@ -679,14 +747,18 @@ export class GameSessionController {
 
       const renderSnap = this.netSmoother.getInterpolatedSnapshot(performance.now(), dt, this.localId) ?? snapNow;
       this.netHudAcc += dt;
-      if (this.netHudAcc >= 0.1) {
+      if (this.netHudAcc >= 0.15) {
         this.netHudAcc = 0;
-        store.updateHud({
-          netDebug: this.netSmoother.getDebugMetrics(),
-          fps: this.fpsValue,
-          renderStats: renderer.getRenderStats(),
-          ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
-        });
+        const nowMs = performance.now();
+        if (nowMs - this.lastHudSyncMs >= 140) {
+          this.lastHudSyncMs = nowMs;
+          store.updateHud({
+            netDebug: this.netSmoother.getDebugMetrics(),
+            fps: this.fpsValue,
+            renderStats: renderer.getRenderStats(),
+            ...(renderSnap ? { seekerLockWarning: this.isSeekerTargetingLocal(renderSnap) } : {}),
+          });
+        }
       }
       if (renderSnap) {
         const local = renderSnap.karts.find((k) => k.id === this.localId) ?? null;

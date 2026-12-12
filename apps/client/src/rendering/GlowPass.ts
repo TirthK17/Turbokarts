@@ -215,8 +215,12 @@ export class GlowPass {
     this.renderer.getDrawingBufferSize(this.sizeVec);
     const w = Math.max(2, Math.floor(this.sizeVec.x));
     const h = Math.max(2, Math.floor(this.sizeVec.y));
+    const pr = this.renderer.getPixelRatio?.() ?? 1;
     const maxSamples = Math.min(2, (this.renderer.capabilities as { maxSamples?: number }).maxSamples ?? 0);
-    const desiredSamples = antialiasing && this.renderer.capabilities.isWebGL2 && !this.isSoftwareRenderer ? maxSamples : 0;
+    const desiredSamples =
+      antialiasing && this.renderer.capabilities.isWebGL2 && !this.isSoftwareRenderer && pr < 1.2
+        ? maxSamples
+        : 0;
 
     if (
       this.sceneTarget &&
@@ -247,7 +251,7 @@ export class GlowPass {
     });
 
     this.brightTarget = new THREE.WebGLRenderTarget(halfW, halfH, {
-      type: THREE.HalfFloatType,
+      type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
@@ -255,7 +259,7 @@ export class GlowPass {
     });
 
     this.blurTargetH = new THREE.WebGLRenderTarget(quarterW, quarterH, {
-      type: THREE.HalfFloatType,
+      type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
@@ -263,7 +267,7 @@ export class GlowPass {
     });
 
     this.blurTargetV = new THREE.WebGLRenderTarget(quarterW, quarterH, {
-      type: THREE.HalfFloatType,
+      type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,

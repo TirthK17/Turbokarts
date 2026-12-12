@@ -99,7 +99,7 @@ export function GameHud({
       {/* Top HUD Bar */}
       <div className="tka-hud-safe tabular-nums pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap sm:flex-nowrap items-start justify-between gap-1.5">
         {/* Top-Left Live Leaderboard */}
-        <div className="pointer-events-auto w-36 sm:w-60 rounded-xl border border-cyan-400/25 bg-slate-950/75 p-1.5 sm:p-2.5 backdrop-blur-md shadow-xl">
+        <div className="pointer-events-auto w-36 sm:w-60 rounded-xl border border-cyan-400/25 bg-slate-950/90 p-1.5 sm:p-2.5 shadow-xl">
           <div className="mb-1 flex items-center justify-between text-[9px] sm:text-[10px] font-black tracking-wider text-cyan-300">
             <span>#{localRank}/{hud.leaderboard.length}</span>
             <span className="text-slate-400">{sessionMode === 'practice' ? 'PRACTICE' : `${hud.activePlayers}/${hud.maxPlayers} LIVE`}</span>
@@ -130,7 +130,7 @@ export function GameHud({
 
         {/* Top-Center Health Bar & Match Timer */}
         <div className="order-3 sm:order-2 flex w-full sm:w-auto flex-col items-center gap-1">
-          <div className="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-slate-950/80 px-3 py-1 backdrop-blur-md shadow-xl sm:gap-3 sm:px-5 sm:py-1.5">
+          <div className="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-slate-950/92 px-3 py-1 shadow-xl sm:gap-3 sm:px-5 sm:py-1.5">
             <div className="text-center">
               <div className="text-[8px] sm:text-[9px] font-black tracking-widest text-cyan-400">TIME</div>
               <div className="font-mono text-base sm:text-2xl font-black text-white">
@@ -199,7 +199,7 @@ export function GameHud({
               MENU
             </button>
           </div>
-          <div className="rounded-lg bg-slate-950/65 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-slate-300 backdrop-blur">
+          <div className="rounded-lg bg-slate-950/85 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold text-slate-300">
             {showFps ? `${hud.fps} FPS` : ''}
             {showRenderStats ? (
               <span data-testid="render-stats-overlay">
@@ -213,7 +213,7 @@ export function GameHud({
           {showNetDebug && (
             <div
               data-testid="network-debug-overlay"
-              className="pointer-events-none mt-1 rounded-lg border border-cyan-400/30 bg-slate-950/85 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-cyan-200 backdrop-blur shadow-lg"
+              className="pointer-events-none mt-1 rounded-lg border border-cyan-400/30 bg-slate-950/92 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-cyan-200 shadow-lg"
             >
               <div>PING {hud.netDebug.pingMs}ms · JIT {hud.netDebug.jitterMs}ms</div>
               <div>INTV {hud.netDebug.snapshotIntervalMs}ms · BUF {hud.netDebug.interpBufferMs}ms</div>
@@ -225,7 +225,7 @@ export function GameHud({
             {hud.killFeed.slice(0, 4).map((kf) => (
               <div
                 key={kf.eventId}
-                className="rounded-md bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-slate-200 backdrop-blur"
+                className="rounded-md bg-slate-950/88 px-2.5 py-1 text-[11px] font-bold text-slate-200"
               >
                 {kf.killerId === kf.victimId ? (
                   <>
@@ -258,7 +258,7 @@ export function GameHud({
             <MinimapCanvas />
           </div>
           {local && (
-            <div className="rounded-xl border border-cyan-400/25 bg-slate-950/75 px-3 py-2 backdrop-blur-md">
+            <div className="rounded-xl border border-cyan-400/25 bg-slate-950/90 px-3 py-2">
               <div className="flex items-baseline gap-1">
                 <span className="font-mono text-2xl sm:text-3xl font-black italic text-white">
                   {Math.round(local.speed * 3.6)}
@@ -289,7 +289,7 @@ export function GameHud({
         </div>
 
         {/* Weapon Slot & Ammo */}
-        <div className="rounded-2xl border-2 border-cyan-400/40 bg-slate-950/85 px-3.5 py-2 text-right backdrop-blur-md shadow-xl min-w-[154px]">
+        <div className="rounded-2xl border-2 border-cyan-400/40 bg-slate-950/92 px-3.5 py-2 text-right shadow-xl min-w-[154px]">
           <div className="text-[9px] font-black tracking-widest text-slate-400">WEAPON SLOT</div>
           {hud.rouletteSpinning && rouletteDef ? (
             <div className="mt-1 flex items-center justify-end gap-2 animate-pulse">

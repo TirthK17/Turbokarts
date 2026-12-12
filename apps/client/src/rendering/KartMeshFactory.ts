@@ -646,19 +646,21 @@ export function updateKartVisualRig(
   }
 
   // Hide overhead nameplate for local player in hood camera; show for opponents
-  const hpKey = `${snap.name}|${snap.hp}|${snap.shieldHp}|${snap.spawnProtection > 0 ? 1 : 0}`;
-  if (hpKey !== rig.lastHpText) {
-    rig.lastHpText = hpKey;
-    drawNameplate(
-      rig.nameCanvas,
-      snap.name,
-      snap.hp,
-      snap.maxHp,
-      snap.shieldHp,
-      isLocal,
-      snap.spawnProtection > 0
-    );
-    rig.nameTex.needsUpdate = true;
+  if (!isLocal) {
+    const hpKey = `${snap.name}|${snap.hp}|${snap.shieldHp}|${snap.spawnProtection > 0 ? 1 : 0}`;
+    if (hpKey !== rig.lastHpText) {
+      rig.lastHpText = hpKey;
+      drawNameplate(
+        rig.nameCanvas,
+        snap.name,
+        snap.hp,
+        snap.maxHp,
+        snap.shieldHp,
+        isLocal,
+        snap.spawnProtection > 0
+      );
+      rig.nameTex.needsUpdate = true;
+    }
   }
 }
 

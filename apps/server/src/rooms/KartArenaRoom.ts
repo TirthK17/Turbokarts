@@ -126,12 +126,17 @@ export class KartArenaRoom extends Room {
         const snapshot = this.sim.getSnapshot(this.spectators.size, Date.now());
         if (phaseChanged || !this.compactClients.size) {
           this.broadcast('state_snapshot', snapshot);
+        } else if (this.compactClients.size >= this.clients.length) {
+          this.broadcast('state_frame', encodeFrame(snapshot));
         } else {
-          const legacy = this.clients.filter(c => !this.compactClients.has(c.sessionId));
+          const legacy: Client[] = [];
+          const compact: Client[] = [];
+          for (const c of this.clients) {
+            if (this.compactClients.has(c.sessionId)) compact.push(c);
+            else legacy.push(c);
+          }
           this.broadcast('state_frame', encodeFrame(snapshot), { except: legacy });
-          if (legacy.length) this.broadcast('state_snapshot', snapshot, {
-            except: this.clients.filter(c => this.compactClients.has(c.sessionId)),
-          });
+          if (legacy.length) this.broadcast('state_snapshot', snapshot, { except: compact });
         }
         if (phaseChanged) this.syncDirectory();
       }

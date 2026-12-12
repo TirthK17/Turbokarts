@@ -23,7 +23,7 @@ import { KartGroundEffects } from './KartGroundEffects.js';
 import { WeaponVisualPool } from './WeaponVisuals.js';
 import { getRenderPixelRatio, getRenderTier } from '../utils/settingsHelpers.js';
 
-const SHADOW_HALF_EXTENT = 28; // 56m x 56m tight frustum around focus kart
+const SHADOW_HALF_EXTENT = 24; // 48m x 48m tight frustum around focus kart
 const SUN_OFFSET = new THREE.Vector3(45, 72, 35);
 const SHADOW_Z_AXIS = SUN_OFFSET.clone().normalize();
 const SHADOW_X_AXIS = new THREE.Vector3(0, 1, 0).cross(SHADOW_Z_AXIS).normalize();
@@ -275,13 +275,17 @@ export class ArenaRenderer {
   }
 
   private renderSceneWithOptionalGlow(isShowcase: boolean): void {
-    if (this.isAdaptiveActive() && this.adaptiveRes.overloadedAtFloor && !this.glowDisabledByPerf) {
+    const budgetMs = this.settings.fpsLimit > 0 ? 1000 / this.settings.fpsLimit : 1000 / 60;
+    const glowOverloaded =
+      this.adaptiveRes.overloadedAtFloor ||
+      (this.adaptiveRes.scale <= 0.75 && this.adaptiveRes.averageMs > budgetMs * 1.15);
+    if (this.isAdaptiveActive() && glowOverloaded && !this.glowDisabledByPerf) {
       this.glowDisabledByPerf = true;
       if (this.glowPass) {
         this.glowPass.dispose();
         this.glowPass = null;
       }
-      console.warn('[ArenaRenderer] Adaptive resolution reached floor under load; disabling GlowPass fallback.');
+      console.warn('[ArenaRenderer] Adaptive resolution detected sustained GPU load; disabling GlowPass fallback.');
     }
     this.syncGlowPass();
     if (this.glowPass && this.shouldUseGlowPass()) {
@@ -345,7 +349,7 @@ export class ArenaRenderer {
     this.renderer.shadowMap.enabled =
       settings.shadows && (settings.graphicsPreset === 'custom' || tier !== 'low');
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
-    const desiredShadowSize = tier === 'high' || tier === 'ultra' ? 2048 : 1024;
+    const desiredShadowSize = tier === 'ultra' ? 2048 : 1024;
     if (desiredShadowSize !== this.currentShadowMapSize) {
       this.currentShadowMapSize = desiredShadowSize;
       this.sunLight.shadow.mapSize.set(desiredShadowSize, desiredShadowSize);

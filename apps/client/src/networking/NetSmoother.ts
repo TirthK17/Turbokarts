@@ -105,6 +105,12 @@ export class NetSmoother {
   readonly correctionSamples: number[] = [];
 
   private recentInputs: Array<{ seq: number; tick: number } & SimInput> = [];
+  private readonly projNewestIds = new Set<string>();
+  private readonly projBufferedIds = new Set<string>();
+  private readonly projNewerIds = new Set<string>();
+  private readonly olderKartById = new Map<string, KartStateSnapshot>();
+  private readonly olderProjById = new Map<string, ProjectileSnapshot>();
+  private readonly olderBoxById = new Map<number, MysteryBoxSnapshot>();
 
   reset(): void {
     this.snapshotBuffer = [];
@@ -115,6 +121,12 @@ export class NetSmoother {
     this.seenServerProjIds.clear();
     this.cosmeticBlendOffsets.clear();
     this.remoteDisplay.clear();
+    this.projNewestIds.clear();
+    this.projBufferedIds.clear();
+    this.projNewerIds.clear();
+    this.olderKartById.clear();
+    this.olderProjById.clear();
+    this.olderBoxById.clear();
     this.cosmeticCounter = 0;
     this.pingMs = 0;
     this.minObservedRtt = 9999;
@@ -162,7 +174,7 @@ export class NetSmoother {
       const deltaArrival = nowMs - prev.receivedAtMs;
       if (snap.tick > prev.snapshot.tick && deltaServer > 0 && deltaServer < 400 && deltaArrival < 600) {
         this.snapshotIntervalMs = this.snapshotIntervalMs * 0.8 + deltaServer * 0.2;
-        const transitVar = Math.abs(deltaArrival - deltaServer);
+        const transitVar = Math.min(80, Math.abs(deltaArrival - deltaServer));
         this.jitterMs = this.jitterMs * 0.75 + transitVar * 0.25;
       }
       if (snap.serverTimeMs === prev.snapshot.serverTimeMs) {
@@ -212,7 +224,14 @@ export class NetSmoother {
       );
     }
 
-    this.pendingInputs = this.pendingInputs.filter((p) => p.seq > authLocal.lastAckSeq);
+    let writeIdx = 0;
+    for (let i = 0; i < this.pendingInputs.length; i++) {
+      const pending = this.pendingInputs[i]!;
+      if (pending.seq > authLocal.lastAckSeq) {
+        this.pendingInputs[writeIdx++] = pending;
+      }
+    }
+    this.pendingInputs.length = writeIdx;
     Object.assign(this.predictedKart, authLocal);
 
     for (const pending of this.pendingInputs) {
@@ -398,8 +417,11 @@ export class NetSmoother {
     lastAckSeq: number,
     nowMs: number
   ): void {
-    const newestIds = new Set(snap.projectiles.map((p) => p.id));
-    const bufferedIds = new Set<string>();
+    const newestIds = this.projNewestIds;
+    newestIds.clear();
+    for (const p of snap.projectiles) newestIds.add(p.id);
+    const bufferedIds = this.projBufferedIds;
+    bufferedIds.clear();
     for (const entry of this.snapshotBuffer) {
       for (const p of entry.snapshot.projectiles) bufferedIds.add(p.id);
     }
@@ -514,7 +536,7 @@ export class NetSmoother {
     if (this.snapshotBuffer.length === 0) return null;
 
     const desiredBufferMs = clamp(
-      this.snapshotIntervalMs * 2.5 + this.jitterMs * 1.5,
+      this.snapshotIntervalMs * 1.9 + Math.min(this.jitterMs, 65) * 1.2,
       GAME_CONFIG.minInterpolationBufferMs,
       GAME_CONFIG.maxInterpolationBufferMs
     );
@@ -536,7 +558,7 @@ export class NetSmoother {
       if (Math.abs(drift) > 450) {
         nextTime = targetRenderTime;
       } else {
-        nextTime = advanced + clamp(drift * 0.08, -dtMs * 0.2, dtMs * 0.35);
+        nextTime = advanced + clamp(drift * 0.14, -dtMs * 0.25, dtMs * 0.45);
       }
       // Never snap render time backwards
       this.renderServerTimeMs = Math.max(this.renderServerTimeMs, nextTime);
@@ -590,7 +612,9 @@ export class NetSmoother {
     dtMs: number,
     estServerNowMs: number
   ): MatchSnapshot {
-    const olderById = new Map<string, KartStateSnapshot>(older.karts.map((k) => [k.id, k]));
+    const olderById = this.olderKartById;
+    olderById.clear();
+    for (const k of older.karts) olderById.set(k.id, k);
 
     const karts = newer.karts.map((nk) => {
       if (nk.id === localId && this.predictedKart && nk.alive) {
@@ -726,8 +750,11 @@ export class NetSmoother {
     estServerNowMs: number
   ): ProjectileSnapshot[] {
     const out: ProjectileSnapshot[] = [];
-    const olderProjById = new Map(older.projectiles.map((p) => [p.id, p]));
-    const newerIds = new Set<string>();
+    const olderProjById = this.olderProjById;
+    olderProjById.clear();
+    for (const p of older.projectiles) olderProjById.set(p.id, p);
+    const newerIds = this.projNewerIds;
+    newerIds.clear();
     const intervalSec = Math.max(0.001, (newer.serverTimeMs - older.serverTimeMs) / 1000);
     const estLeadSec = clamp((estServerNowMs - newest.serverTimeMs) / 1000, 0, 0.25);
 
@@ -841,7 +868,9 @@ export class NetSmoother {
         return { ...b, active: rem <= 0, respawnTimer: rem };
       });
     }
-    const olderMap = new Map(older.boxes.map((b) => [b.id, b]));
+    const olderMap = this.olderBoxById;
+    olderMap.clear();
+    for (const b of older.boxes) olderMap.set(b.id, b);
     return newer.boxes.map((nb) => {
       const ob = olderMap.get(nb.id);
       if (!ob) return nb;

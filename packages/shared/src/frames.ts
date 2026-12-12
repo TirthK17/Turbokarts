@@ -34,16 +34,22 @@ export function encodeFrame(snapshot: MatchSnapshot): MatchFrame {
 }
 
 export function decodeFrame(base: MatchSnapshot, frame: MatchFrame): MatchSnapshot {
-  const karts = base.karts.map((kart, index) => {
-    const next = { ...kart };
+  const fieldCount = fields.length;
+  const karts = new Array<KartStateSnapshot>(base.karts.length);
+  for (let index = 0; index < base.karts.length; index++) {
+    const next = { ...base.karts[index]! };
+    const nextRec = next as unknown as Record<string, unknown>;
     const row = frame.rows[index]!;
-    fields.forEach((field, i) => Reflect.set(next, field, row[i]));
-    return next;
-  });
-  const boxes = base.boxes.map((box, index) => {
+    for (let i = 0; i < fieldCount; i++) {
+      nextRec[fields[i]!] = row[i];
+    }
+    karts[index] = next;
+  }
+  const boxes = new Array<MatchSnapshot['boxes'][number]>(base.boxes.length);
+  for (let index = 0; index < base.boxes.length; index++) {
     const timer = frame.boxTimers[index]!;
-    return { ...box, active: timer < 0, respawnTimer: Math.max(0, timer) };
-  });
+    boxes[index] = { ...base.boxes[index]!, active: timer < 0, respawnTimer: timer > 0 ? timer : 0 };
+  }
   return { ...base, tick: frame.tick, serverTimeMs: frame.serverTimeMs ?? base.serverTimeMs, timeRemainingSec: frame.timeRemainingSec,
     phaseTimerSec: frame.phaseTimerSec, projectiles: frame.projectiles, killFeed: frame.killFeed, karts, boxes };
 }

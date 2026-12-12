@@ -77,7 +77,7 @@ export function TouchControls({ inputManager }: Props) {
           onPointerMove={handleStickMove}
           onPointerUp={handleStickUp}
           onPointerCancel={handleStickUp}
-          className="game-canvas-touch relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-cyan-400/50 bg-slate-950/55 backdrop-blur-md shadow-xl sm:h-32 sm:w-32"
+          className="game-canvas-touch relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-cyan-400/50 bg-slate-950/75 shadow-xl sm:h-32 sm:w-32"
         >
           <div className="h-14 w-14 rounded-full border border-white/15" />
           <div
@@ -112,7 +112,7 @@ export function TouchControls({ inputManager }: Props) {
             }}
             onPointerUp={() => inputManager.setTouchState({ drift: false })}
             onPointerCancel={() => inputManager.setTouchState({ drift: false })}
-            className="game-canvas-touch flex h-14 w-16 items-center justify-center rounded-2xl border-2 border-amber-400/60 bg-amber-500/25 text-xs font-black text-amber-200 backdrop-blur-md active:scale-95"
+            className="game-canvas-touch flex h-14 w-16 items-center justify-center rounded-2xl border-2 border-amber-400/60 bg-amber-950/70 text-xs font-black text-amber-200 active:scale-95"
           >
             DRIFT
           </button>
@@ -125,7 +125,7 @@ export function TouchControls({ inputManager }: Props) {
             }}
             onPointerUp={() => inputManager.setPedal('brake', false)}
             onPointerCancel={() => inputManager.setPedal('brake', false)}
-            className="game-canvas-touch flex h-12 w-16 items-center justify-center rounded-2xl border border-rose-400/50 bg-rose-500/20 text-xs font-black text-rose-200 backdrop-blur-md active:scale-95"
+            className="game-canvas-touch flex h-12 w-16 items-center justify-center rounded-2xl border border-rose-400/50 bg-rose-950/70 text-xs font-black text-rose-200 active:scale-95"
           >
             BRAKE
           </button>
@@ -142,10 +142,10 @@ export function TouchControls({ inputManager }: Props) {
             }}
             onPointerUp={() => inputManager.setTouchState({ fire: false })}
             onPointerCancel={() => inputManager.setTouchState({ fire: false })}
-            className={`game-canvas-touch flex h-16 w-20 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 text-[10px] font-black tracking-wider backdrop-blur-md transition active:scale-95 ${
+            className={`game-canvas-touch flex h-16 w-20 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 text-[10px] font-black tracking-wider transition active:scale-95 ${
               hasWeapon
-                ? 'border-yellow-300 bg-orange-500/70 text-white shadow-lg shadow-orange-500/40'
-                : 'border-slate-500/40 bg-slate-900/60 text-slate-400'
+                ? 'border-yellow-300 bg-orange-600/85 text-white shadow-lg shadow-orange-500/40'
+                : 'border-slate-500/40 bg-slate-900/80 text-slate-400'
             }`}
           >
             {localWeaponId ? (
@@ -166,7 +166,7 @@ export function TouchControls({ inputManager }: Props) {
             }}
             onPointerUp={() => inputManager.setPedal('gas', false)}
             onPointerCancel={() => inputManager.setPedal('gas', false)}
-            className="game-canvas-touch flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-cyan-300 bg-cyan-500/45 text-sm font-black tracking-wider text-white shadow-lg shadow-cyan-500/30 backdrop-blur-md active:scale-95"
+            className="game-canvas-touch flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-cyan-300 bg-cyan-600/75 text-sm font-black tracking-wider text-white shadow-lg shadow-cyan-500/30 active:scale-95"
           >
             GAS
           </button>
